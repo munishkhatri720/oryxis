@@ -81,6 +81,8 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
             known_host_status(&known, host, port, kind, fingerprint)
         }))
         .with_totp_secret(totp.as_deref())
+        // A host saved without a password asks for one, instead of failing.
+        .with_auto_interactive_fallback(true)
         .with_keepalive(Some(KEEPALIVE))
         .with_address_family(conn.address_family)
         .with_rekey_limit_mb(conn.rekey_limit_mb)

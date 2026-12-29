@@ -47,13 +47,14 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Install the NDK and cargo-ndk
+      - name: Install the NDK, cargo-ndk and an SSH server for the tests
         run: |
+          sudo apt-get update && sudo apt-get install -y openssh-server
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build
         working-directory: android
-        run: ./gradlew lintDebug assembleDebug assembleDebugAndroidTest
+        run: ./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest
       - uses: actions/upload-artifact@v7
         with:
           name: oryxis-mobile-debug

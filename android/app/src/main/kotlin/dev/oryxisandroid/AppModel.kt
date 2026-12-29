@@ -1,27 +1,58 @@
 package dev.oryxisandroid
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import android.os.SystemClock
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import uniffi.oryxis_mobile.CommandResult
 import uniffi.oryxis_mobile.ConnectPrompts
 import uniffi.oryxis_mobile.Host
 import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.HostKeyDecision
 import uniffi.oryxis_mobile.HostKeyPrompt
+import uniffi.oryxis_mobile.Identity
+import uniffi.oryxis_mobile.IdentityDraft
+import uniffi.oryxis_mobile.Key
+import uniffi.oryxis_mobile.KeyKind
+import uniffi.oryxis_mobile.KnownServer
 import uniffi.oryxis_mobile.LoginPrompt
 import uniffi.oryxis_mobile.MobileException
 import uniffi.oryxis_mobile.MobileVault
+import uniffi.oryxis_mobile.Snippet
+import uniffi.oryxis_mobile.SnippetDraft
 
 enum class Phase { Loading, Create, Locked, Open }
+
+/** A form or list opened over the main sections. */
+sealed interface Page {
+    data class EditHost(val host: Host?) : Page
+    data class EditIdentity(val identity: Identity?) : Page
+    data class EditSnippet(val snippet: Snippet?) : Page
+    data object GenerateKey : Page
+    data object ImportKey : Page
+    data object Servers : Page
+}
 
 /** A question the engine is waiting on. */
 sealed interface Question {
@@ -29,18 +60,46 @@ sealed interface Question {
     data class Login(val prompt: LoginPrompt, val answer: CompletableDeferred<List<String>?>) : Question
 }
 
+/** What the open vault holds. */
+data class Library(
+    val hosts: List<Host> = emptyList(),
+    val groups: List<String> = emptyList(),
+    val keys: List<Key> = emptyList(),
+    val identities: List<Identity> = emptyList(),
+    val snippets: List<Snippet> = emptyList(),
+    val servers: List<KnownServer> = emptyList(),
+)
+
 data class UiState(
     val phase: Phase = Phase.Loading,
     val busy: Boolean = false,
     val error: String? = null,
-    val hosts: List<Host> = emptyList(),
+    val library: Library = Library(),
+    val page: Page? = null,
     val question: Question? = null,
-    val result: CommandResult? = null,
+    val tabs: List<Tab> = emptyList(),
+    /** The tab in front, or `null` for the main sections. */
+    val current: Tab? = null,
 )
 
-class AppModel(app: Application) : AndroidViewModel(app), ConnectPrompts {
+/** Lives as long as the process. Called on the main thread. */
+class AppModel(private val app: Application) : ConnectPrompts {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val state = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = state.asStateFlow()
+
+    val settings = Settings(app)
+    val biometrics = BiometricUnlock(app)
+
+    /** How many shells are open or opening. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val live: Flow<Int> = state.map { it.tabs }.distinctUntilChanged().flatMapLatest { tabs ->
+        if (tabs.isEmpty()) {
+            flowOf(0)
+        } else {
+            combine(tabs.map { it.status }) { all -> all.count { it !is Tab.Status.Ended } }
+        }
+    }.distinctUntilChanged()
 
     private lateinit var vault: MobileVault
 
@@ -51,71 +110,202 @@ class AppModel(app: Application) : AndroidViewModel(app), ConnectPrompts {
         }
     }
 
+    // The vault.
+
     fun create(password: String) = work {
         vault.create(password)
-        showHosts()
+        opened()
     }
 
-    fun unlock(password: String) = work {
-        vault.unlock(password)
-        showHosts()
-    }
-
-    fun lock() {
-        vault.lock()
-        state.value = UiState(phase = Phase.Locked)
-    }
-
-    fun save(draft: HostDraft) = work {
-        vault.saveHost(draft)
-        showHosts()
-    }
-
-    fun delete(host: Host) = work {
-        vault.deleteHost(host.id)
-        showHosts()
-    }
-
-    fun run(host: Host, command: String) = work {
-        state.update { it.copy(result = null) }
-        val result = vault.runCommand(host.id, command, this@AppModel)
-        state.update { it.copy(result = result) }
-    }
-
-    fun clear() = state.update { it.copy(result = null, error = null) }
-
-    override suspend fun hostKey(prompt: HostKeyPrompt): HostKeyDecision =
-        ask(CompletableDeferred()) { Question.HostKey(prompt, it) }
-
-    override suspend fun login(prompt: LoginPrompt): List<String>? =
-        ask(CompletableDeferred()) { Question.Login(prompt, it) }
-
-    private suspend fun <T> ask(answer: CompletableDeferred<T>, question: (CompletableDeferred<T>) -> Question): T {
-        state.update { it.copy(question = question(answer)) }
+    /** [saved]: the password is what the biometric unlock keeps. */
+    fun unlock(password: String, saved: Boolean) = work {
         try {
-            return answer.await()
-        } finally {
-            state.update { it.copy(question = null) }
+            vault.unlock(password)
+        } catch (e: MobileException.WrongPassword) {
+            if (saved) biometrics.turnOff()
+            throw e
+        }
+        opened()
+    }
+
+    /** Whether the lock screen asks for a scan by itself: not right after
+     *  the person locked the vault by hand. */
+    var scanAtOnce = true
+        private set
+
+    /** Forget the key and everything read with it. Shells stay open. */
+    fun lock(byHand: Boolean = false) {
+        if (state.value.phase != Phase.Open) return
+        scanAtOnce = !byHand
+        vault.lock()
+        state.update { it.copy(phase = Phase.Locked, library = Library(), page = null, error = null) }
+    }
+
+    private var leftAt: Long? = null
+    private var pendingLock: Job? = null
+
+    /** The app opened a system screen (a file picker) and will be back. */
+    var leavingBriefly = false
+
+    fun leftForeground() {
+        val wait = lockDelay()
+        leftAt = SystemClock.elapsedRealtime()
+        pendingLock = scope.launch {
+            delay(wait)
+            lock()
         }
     }
 
-    private fun showHosts() {
-        val hosts = vault.hosts()
-        state.update { it.copy(phase = Phase.Open, hosts = hosts) }
+    fun enteredForeground() {
+        scanAtOnce = true
+        pendingLock?.cancel()
+        // The timer stands still while the phone sleeps; the clock does not.
+        leftAt?.let { if (SystemClock.elapsedRealtime() - it >= lockDelay()) lock() }
+        leftAt = null
+        leavingBriefly = false
+    }
+
+    private fun lockDelay(): Long {
+        val minutes = settings.lockAfterMinutes.value
+        return (if (leavingBriefly) maxOf(minutes, 2) else minutes) * 60_000L
+    }
+
+    // What it holds.
+
+    fun show(page: Page?) = state.update { it.copy(page = page, error = null) }
+
+    fun save(draft: HostDraft) = edit { vault.saveHost(draft) }
+
+    fun delete(host: Host) = edit { vault.deleteHost(host.id) }
+
+    fun generateKey(name: String, kind: KeyKind) = edit { vault.generateKey(name, kind) }
+
+    fun importKey(name: String, text: String, passphrase: String?) = edit { vault.importKey(name, text, passphrase) }
+
+    fun delete(key: Key) = edit { vault.deleteKey(key.id) }
+
+    fun save(draft: IdentityDraft) = edit { vault.saveIdentity(draft) }
+
+    fun delete(identity: Identity) = edit { vault.deleteIdentity(identity.id) }
+
+    fun save(draft: SnippetDraft) = edit { vault.saveSnippet(draft) }
+
+    fun delete(snippet: Snippet) = edit { vault.deleteSnippet(snippet.id) }
+
+    fun forget(server: KnownServer) = work {
+        vault.forgetServer(server.id)
+        refresh()
+    }
+
+    /** Change the vault, then leave the form that asked for it. */
+    private fun edit(change: () -> Unit) = work {
+        change()
+        refresh()
+        state.update { it.copy(page = null) }
+    }
+
+    private fun opened() {
+        refresh()
+        state.update { it.copy(phase = Phase.Open) }
+    }
+
+    private fun refresh() {
+        val library = Library(
+            vault.hosts(), vault.groups(), vault.keys(), vault.identities(), vault.snippets(), vault.knownServers(),
+        )
+        state.update { it.copy(library = library) }
     }
 
     /** One call to the engine at a time, off the main thread. */
     private fun work(block: suspend () -> Unit) {
         if (state.value.busy) return
         state.update { it.copy(busy = true, error = null) }
-        viewModelScope.launch {
+        scope.launch {
             try {
                 withContext(Dispatchers.IO) { block() }
+            } catch (_: MobileException.Locked) {
+                // The vault locked meanwhile, and the lock screen says so.
+                state.update { it.copy(library = Library()) }
             } catch (e: MobileException) {
                 state.update { it.copy(error = e.message) }
             } finally {
                 state.update { it.copy(busy = false) }
             }
+        }
+    }
+
+    // Shells.
+
+    fun connect(host: Host) {
+        val tab = dial(host)
+        state.update { it.copy(tabs = it.tabs + tab, current = tab, page = null) }
+        SessionService.start(app)
+    }
+
+    fun reconnect(old: Tab) {
+        // The host as it is now: it may have been edited since.
+        val host = state.value.library.hosts.find { it.id == old.host.id } ?: old.host
+        val tab = dial(host)
+        state.update { s -> s.copy(tabs = s.tabs.map { if (it === old) tab else it }, current = tab) }
+        SessionService.start(app)
+    }
+
+    fun show(tab: Tab?) = state.update { it.copy(current = tab) }
+
+    fun close(tab: Tab) {
+        tab.disconnect()
+        state.update { s ->
+            val tabs = s.tabs - tab
+            s.copy(tabs = tabs, current = if (s.current === tab) tabs.lastOrNull() else s.current)
+        }
+    }
+
+    fun disconnectAll() = state.value.tabs.forEach { it.disconnect() }
+
+    private fun dial(host: Host): Tab {
+        val tab = Tab(host) { text -> scope.launch { copy(text) } }
+        tab.dial = scope.launch {
+            try {
+                // The view asks for its real size once it is drawn.
+                val session = withContext(Dispatchers.Default) { vault.connect(host.id, 80u, 24u, this@AppModel, tab) }
+                tab.opened(session)
+            } catch (e: MobileException) {
+                tab.failed(e.message)
+            }
+        }
+        return tab
+    }
+
+    /** Marked sensitive, so the system shows no preview of it. */
+    fun copy(text: String) {
+        val clip = ClipData.newPlainText(null, text)
+        // `ClipDescription.EXTRA_IS_SENSITIVE`, which older systems ignore.
+        clip.description.extras =
+            PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+    }
+
+    fun clipboard(): String? {
+        val clip = app.getSystemService(ClipboardManager::class.java).primaryClip ?: return null
+        // `text`, not a coercion: that would open a copied file or link.
+        return clip.getItemAt(0).text?.toString()?.takeIf { it.isNotEmpty() }
+    }
+
+    // The engine's questions: one at a time, whichever dial asks.
+
+    private val asking = Mutex()
+
+    override suspend fun hostKey(prompt: HostKeyPrompt): HostKeyDecision = ask { Question.HostKey(prompt, it) }
+
+    override suspend fun login(prompt: LoginPrompt): List<String>? = ask { Question.Login(prompt, it) }
+
+    private suspend fun <T> ask(question: (CompletableDeferred<T>) -> Question): T = asking.withLock {
+        val answer = CompletableDeferred<T>()
+        state.update { it.copy(question = question(answer)) }
+        try {
+            answer.await()
+        } finally {
+            state.update { it.copy(question = null) }
         }
     }
 }

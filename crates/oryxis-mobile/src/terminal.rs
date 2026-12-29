@@ -49,8 +49,6 @@ pub struct ScreenFrame {
     /// scrolled into view.
     pub history: u32,
     pub scrolled: u32,
-    /// The program's title, empty when it set none.
-    pub title: String,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -107,7 +105,6 @@ pub struct KeyModifiers {
 pub(crate) struct Requests {
     pub replies: Vec<u8>,
     pub clipboard: Option<String>,
-    title: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -121,8 +118,6 @@ impl EventListener for Proxy {
             Event::ColorRequest(index, reply) => {
                 requests.replies.extend(reply(default_color(index)).into_bytes());
             }
-            Event::Title(title) => requests.title = Some(title),
-            Event::ResetTitle => requests.title = Some(String::new()),
             // A program may set the clipboard (tmux, vim), as on the
             // desktop; `ClipboardLoad` goes unanswered, because a server
             // has no business reading a phone's clipboard.
@@ -159,7 +154,6 @@ pub(crate) struct Terminal {
     term: Term<Proxy>,
     parser: Processor,
     proxy: Proxy,
-    title: String,
 }
 
 impl Terminal {
@@ -171,7 +165,6 @@ impl Terminal {
             term: Term::new(config, &Size { cols, rows }, proxy.clone()),
             parser: Processor::new(),
             proxy,
-            title: String::new(),
         }
     }
 
@@ -198,13 +191,8 @@ impl Terminal {
         self.take_requests()
     }
 
-    fn take_requests(&mut self) -> Requests {
-        let mut requests =
-            std::mem::take(&mut *self.proxy.0.lock().unwrap_or_else(|p| p.into_inner()));
-        if let Some(title) = requests.title.take() {
-            self.title = title;
-        }
-        requests
+    fn take_requests(&self) -> Requests {
+        std::mem::take(&mut *self.proxy.0.lock().unwrap_or_else(|p| p.into_inner()))
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
@@ -277,7 +265,6 @@ impl Terminal {
             cursor,
             history: self.term.history_size() as u32,
             scrolled: offset as u32,
-            title: self.title.clone(),
         }
     }
 
@@ -631,8 +618,6 @@ mod tests {
         assert_eq!(t.feed(b"\x1b[6n").replies, b"\x1b[1;1R");
         assert_eq!(t.feed(b"\x1b]52;c;aGk=\x07").clipboard.as_deref(), Some("hi"));
         assert!(t.feed(b"\x1b]52;c;?\x07").replies.is_empty());
-        t.feed(b"\x1b]0;htop\x07");
-        assert_eq!(t.frame().title, "htop");
     }
 
     #[test]

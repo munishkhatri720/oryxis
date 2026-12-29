@@ -22,7 +22,12 @@ class EngineTest {
         try {
             MobileVault.open(file.path).use { vault ->
                 vault.create("correct horse")
-                vault.saveHost(HostDraft(null, "box", "example.org", 22u, "me", HostAuth.PASSWORD, "hunter2"))
+                vault.saveHost(
+                    HostDraft(
+                        null, "box", "example.org", 22u, "me", HostAuth.PASSWORD, "hunter2",
+                        keyId = null, identityId = null, group = "Work", jumpHosts = emptyList(),
+                    ),
+                )
             }
             MobileVault.open(file.path).use { vault ->
                 assertTrue(vault.isInitialized() && vault.isLocked())

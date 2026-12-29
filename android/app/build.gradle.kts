@@ -21,8 +21,8 @@ android {
         applicationId = "dev.oryxisandroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
@@ -41,7 +41,10 @@ android {
 
     buildFeatures { compose = true }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("rust/jniLibs"))
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("rust/assets"))
     sourceSets["main"].kotlin.srcDir(layout.buildDirectory.dir("rust/kotlin"))
 }
 
@@ -80,15 +83,42 @@ val uniffiBindings by tasks.registering(Exec::class) {
     )
 }
 
-tasks.named("preBuild") { dependsOn(cargoBuild, uniffiBindings) }
+// The desktop's own terminal font, with its licence.
+val terminalFont by tasks.registering(Copy::class) {
+    from(workspace.resolve("resources/fonts")) { include("SauceCodeProNerdFont-Regular.ttf", "OFL.txt") }
+    into(layout.buildDirectory.dir("rust/assets"))
+}
+
+tasks.named("preBuild") { dependsOn(cargoBuild, uniffiBindings, terminalFont) }
+
+// The local tests run the real engine, built for this computer.
+val hostLibrary by tasks.registering(Exec::class) {
+    workingDir = workspace
+    commandLine("cargo", "build", "--locked", "-p", "oryxis-mobile")
+}
+
+tasks.withType<Test>().configureEach {
+    dependsOn(hostLibrary)
+    // Android's object cleaner, as Robolectric runs it, reaches into the JDK.
+    jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
+    systemProperty("jna.library.path", workspace.resolve("target/debug").path)
+    systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
+}
 
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2025.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.12.1")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("androidx.compose.material:material-icons-core:1.7.8")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation(platform("androidx.compose:compose-bom:2025.12.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testRuntimeOnly("net.java.dev.jna:jna:5.19.1@jar")
 
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")

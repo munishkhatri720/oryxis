@@ -1,0 +1,145 @@
+package dev.oryxisandroid
+
+import android.app.Activity
+import android.content.Context
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
+import android.security.keystore.KeyProperties
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.ProviderException
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlin.coroutines.resume
+
+/**
+ * Keeps the vault password sealed by a key that never leaves the phone's
+ * secure hardware. The key works once per scan of a strong biometric, and
+ * the system destroys it when a fingerprint or face is added.
+ */
+class BiometricUnlock(private val context: Context) {
+    private val file = context.noBackupFilesDir.resolve("biometric")
+
+    private val on = MutableStateFlow(file.exists())
+    val isOn = on.asStateFlow()
+
+    fun isAvailable(): Boolean {
+        val manager = context.getSystemService(BiometricManager::class.java) ?: return false
+        val answer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        } else {
+            @Suppress("DEPRECATION")
+            manager.canAuthenticate()
+        }
+        return answer == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    fun turnOff() {
+        file.delete()
+        keyStore().deleteEntry(KEY)
+        on.value = false
+    }
+
+    /** Seal [password] after a scan. A cancelled scan leaves it off. */
+    suspend fun turnOn(activity: Activity, password: String) {
+        try {
+            val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, newKey()) }
+            val ready = scan(activity, cipher) ?: return
+            val sealed = ready.doFinal(password.toByteArray())
+            file.writeBytes(ready.iv + sealed)
+            on.value = true
+        } catch (_: GeneralSecurityException) {
+            turnOff()
+        } catch (_: ProviderException) {
+            turnOff()
+        }
+    }
+
+    sealed interface Opened {
+        data class Password(val password: String) : Opened
+
+        /** The scan was cancelled or failed. */
+        data object Nothing : Opened
+
+        /** The key is gone, and the biometric unlock with it. */
+        data object Invalidated : Opened
+    }
+
+    suspend fun open(activity: Activity): Opened {
+        try {
+            val stored = file.readBytes()
+            val key = keyStore().getKey(KEY, null) as SecretKey? ?: throw KeyPermanentlyInvalidatedException()
+            val cipher = Cipher.getInstance(CIPHER)
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, stored, 0, IV_BYTES))
+            val ready = scan(activity, cipher) ?: return Opened.Nothing
+            val password = ready.doFinal(stored, IV_BYTES, stored.size - IV_BYTES)
+            return Opened.Password(password.decodeToString()).also { password.fill(0) }
+        } catch (_: GeneralSecurityException) {
+            turnOff()
+            return Opened.Invalidated
+        }
+    }
+
+    private fun keyStore() = KeyStore.getInstance(PROVIDER).apply { load(null) }
+
+    private fun newKey(): SecretKey {
+        val spec = KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            // Before Android 11 a key without a time limit asks for a
+            // strong biometric on every use, which is what this spells out.
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+        }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
+            .apply { init(spec.build()) }
+            .generateKey()
+    }
+
+    private suspend fun scan(activity: Activity, cipher: Cipher): Cipher? = suspendCancellableCoroutine { waiting ->
+        val cancel = CancellationSignal()
+        waiting.invokeOnCancellation { cancel.cancel() }
+        val prompt = BiometricPrompt.Builder(activity)
+            .setTitle(activity.getString(R.string.app_name))
+            .setConfirmationRequired(false)
+            .setNegativeButton(activity.getString(R.string.use_password), activity.mainExecutor) { _, _ ->
+                if (waiting.isActive) waiting.resume(null)
+            }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+        }
+        prompt.build().authenticate(
+            BiometricPrompt.CryptoObject(cipher),
+            cancel,
+            activity.mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    if (waiting.isActive) waiting.resume(result.cryptoObject?.cipher)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    if (waiting.isActive) waiting.resume(null)
+                }
+            },
+        )
+    }
+
+    private companion object {
+        const val PROVIDER = "AndroidKeyStore"
+        const val KEY = "vault-password"
+        const val CIPHER = "AES/GCM/NoPadding"
+        const val IV_BYTES = 12
+    }
+}
