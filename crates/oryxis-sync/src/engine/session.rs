@@ -26,7 +26,7 @@ use crate::protocol::{self, SyncMessage, PROTOCOL_VERSION};
 use crate::relay_seal::{End, RelaySeal};
 use crate::transport;
 
-use super::relay_glue::RelayRoutes;
+use super::relay_glue::{Purpose, RelayRoutes};
 use super::manifest::{
     active_peer_pubkey, apply_records, build_manifest, collect_records, peer_shared_secret,
 };
@@ -432,7 +432,7 @@ async fn sync_with_peer_via_relay(
         relay_token,
         identity.device_id,
     )?;
-    let (mut transport, _opened) = relay_routes.open(client, *peer_id, identity.device_id).await;
+    let (mut transport, _opened) = relay_routes.open(client, *peer_id, identity.device_id, Purpose::Sync).await;
 
     let client_nonce = crypto::random_relay_nonce();
     transport

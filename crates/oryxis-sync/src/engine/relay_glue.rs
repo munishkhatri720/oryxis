@@ -30,7 +30,7 @@ pub(super) struct RelayRoutes(Arc<Mutex<Routes>>);
 #[derive(Default)]
 struct Routes {
     listening: bool,
-    opened: HashMap<Uuid, UnboundedSender<SyncMessage>>,
+    opened: HashMap<Uuid, (Purpose, UnboundedSender<SyncMessage>)>,
     /// The sync session each peer opened with this device last, `None`
     /// until it is set up.
     served: HashMap<Uuid, Option<WeakUnboundedSender<SyncMessage>>>,
@@ -44,6 +44,22 @@ impl Routes {
             Some(None) => true,
             Some(Some(session)) => session.upgrade().is_some_and(|session| !session.is_closed()),
         }
+    }
+}
+
+/// What a session is opened for, which tells its answers from the last
+/// frames of an earlier session, still under way when it starts: a pairing
+/// ends with one that would otherwise fail the first sync.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Pair,
+    Sync,
+}
+
+impl Purpose {
+    fn answered_by(self, msg: &SyncMessage) -> bool {
+        let of_sync = matches!(msg, SyncMessage::RelayHelloAck { .. } | SyncMessage::Sealed { .. });
+        of_sync == (self == Self::Sync)
     }
 }
 
@@ -93,7 +109,7 @@ impl RelayRoutes {
     }
 
     fn route_answer(routes: &mut Routes, my_id: &Uuid, from: &Uuid, msg: SyncMessage) -> Routed {
-        let Some(answers) = routes.opened.get(from) else { return Routed::Theirs(msg) };
+        let Some((purpose, answers)) = routes.opened.get(from) else { return Routed::Theirs(msg) };
         match msg {
             // Both opened a session at once, and frames of two sessions
             // between the same two devices cannot be told apart. Both sides
@@ -103,6 +119,7 @@ impl RelayRoutes {
                 routes.opened.remove(from);
                 Routed::Theirs(msg)
             }
+            other if !purpose.answered_by(&other) => Routed::Theirs(other),
             answer => match answers.send(answer) {
                 Ok(()) => Routed::Taken,
                 Err(e) => {
@@ -121,6 +138,7 @@ impl RelayRoutes {
         client: crate::relay::RelayClient,
         peer_id: Uuid,
         my_id: Uuid,
+        purpose: Purpose,
     ) -> (transport::SessionTransport, Option<Opened>) {
         loop {
             {
@@ -131,7 +149,7 @@ impl RelayRoutes {
                 if !routes.serving(&peer_id) {
                     let (tx, inbox) = unbounded_channel();
                     let opened = Opened { routes: self.clone(), peer_id, tx: tx.downgrade() };
-                    routes.opened.insert(peer_id, tx);
+                    routes.opened.insert(peer_id, (purpose, tx));
                     return (transport::SessionTransport::RelayServer { client, peer_id, inbox, seal: None }, Some(opened));
                 }
             }
@@ -166,7 +184,7 @@ impl Drop for Opened {
         let mut routes = self.routes.lock();
         // A later session with the same peer keeps its place.
         let Some(own) = self.tx.upgrade() else { return };
-        if routes.opened.get(&self.peer_id).is_some_and(|tx| tx.same_channel(&own)) {
+        if routes.opened.get(&self.peer_id).is_some_and(|(_, tx)| tx.same_channel(&own)) {
             routes.opened.remove(&self.peer_id);
         }
     }

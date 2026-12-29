@@ -276,7 +276,7 @@ pub use snapshot::{
 // for the in-crate integration tests after the manifest split.
 #[allow(unused_imports)]
 pub(crate) use manifest::{apply_records, build_manifest, collect_records};
-use relay_glue::{run_relay_inbound_session, RelayRoutes, Routed};
+use relay_glue::{run_relay_inbound_session, Purpose, RelayRoutes, Routed};
 pub(crate) use session::derive_session_exporter;
 use session::{handle_incoming, sync_all_peers, Route};
 
@@ -1254,7 +1254,7 @@ impl SyncHandle {
         .map_err(|e| SyncError::PairingFailed(e.to_string()))?;
         // The pairing exchange seals what it says by itself.
         let (mut transport, _opened) =
-            self.relay_routes.open(client, host_device_id, self.identity.device_id).await;
+            self.relay_routes.open(client, host_device_id, self.identity.device_id, Purpose::Pair).await;
         pairing::run_pairing_as_joiner(
             &mut transport,
             &self.identity,
