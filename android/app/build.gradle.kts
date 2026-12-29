@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -138,6 +139,8 @@ val hostLibrary by tasks.registering(Exec::class) {
 }
 
 tasks.withType<Test>().configureEach {
+    // Where only the log is left of a run, it says what failed.
+    testLogging.exceptionFormat = TestExceptionFormat.FULL
     dependsOn(hostLibrary)
     // Or a changed engine would be reported with the last results.
     inputs.file(workspace.resolve("target/debug/liboryxis_mobile.so"))
