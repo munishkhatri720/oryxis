@@ -3,10 +3,12 @@ package dev.oryxisandroid
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.net.Uri
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ViewRootForTest
@@ -39,10 +41,14 @@ import org.robolectric.annotation.GraphicsMode
 import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
+import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.TerminalKey
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.ServerSocket
+import java.net.Socket
 import java.time.Duration
 
 /** The whole app, with the real engine, against a real SSH server. */
@@ -331,6 +337,124 @@ class AppTest {
             app.onNodeWithContentDescription("Close").performClick()
             waitFor("no tabs") { model.ui.value.tabs.isEmpty() }
         }
+    }
+
+    /** A vault with one host on [server], its key trusted. */
+    private fun withHost(use: (Sshd) -> Unit) {
+        createVaultWithoutBackup()
+        app.runOnUiThread { model.generateKey("phone", KeyKind.ED25519) }
+        waitFor("the key") { model.ui.value.library.keys.isNotEmpty() && !model.ui.value.busy }
+        val key = model.ui.value.library.keys.single()
+        Sshd(files.root, key.publicKey).use { server ->
+            app.runOnUiThread {
+                model.save(
+                    HostDraft(
+                        null, "Test box", "127.0.0.1", server.port.toUShort(), server.user, HostAuth.AUTO, null,
+                        keyId = key.id, identityId = null, group = null, jumpHosts = emptyList(),
+                    ),
+                )
+            }
+            waitFor("the host") { model.ui.value.library.hosts.size == 1 && !model.ui.value.busy }
+            use(server)
+        }
+    }
+
+    @Test
+    fun filesAreBrowsedAndCopied() = withHost {
+        val far = files.newFolder("far")
+        far.resolve("notes.txt").writeText("from the server")
+        far.resolve(".hidden").writeText("")
+        far.resolve("Pictures").mkdir()
+        app.onNodeWithContentDescription("Files").performClick()
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        val browser = model.ui.value.browsers.single()
+        waitFor("the files") { browser.directory.value.path.isNotEmpty() && !browser.directory.value.busy }
+        // Not through the menu: Robolectric never settles on a dialog with a
+        // text field, however plain.
+        app.runOnUiThread { browser.open(far.path) }
+        waitFor("the folder") { browser.directory.value.path == far.path && !browser.directory.value.busy }
+        app.onNodeWithText(".hidden").assertDoesNotExist()
+        picture("10-files")
+
+        // Down, where a file arrives, and back up.
+        val resolver = shadowOf(app.activity.contentResolver)
+        val upload = Uri.parse("content://test/photo.jpg")
+        tap("Pictures")
+        waitFor("the empty folder") { browser.directory.value.path.endsWith("Pictures") && !browser.directory.value.busy }
+        resolver.registerInputStreamSupplier(upload) { "a photo".byteInputStream() }
+        app.runOnUiThread { browser.upload(listOf(upload)) }
+        waitFor("the upload") { far.resolve("Pictures/photo.jpg").exists() && browser.directory.value.files.size == 1 }
+        assertEquals("a photo", far.resolve("Pictures/photo.jpg").readText())
+        resolver.registerInputStreamSupplier(upload) { "another".byteInputStream() }
+        app.runOnUiThread { browser.upload(listOf(upload)) }
+        waitFor("the question") { browser.transfers.value.last().status.value == Transfer.Status.Exists }
+        picture("10-transfers")
+        tap("Replace")
+        waitFor("the new photo") { far.resolve("Pictures/photo.jpg").readText() == "another" }
+        app.runOnUiThread { app.activity.onBackPressedDispatcher.onBackPressed() }
+        waitFor("the way back") { browser.directory.value.path == far.path && !browser.directory.value.busy }
+
+        val saved = ByteArrayOutputStream()
+        val place = Uri.parse("content://test/saved")
+        resolver.registerOutputStreamSupplier(place) { saved }
+        app.runOnUiThread { browser.download(browser.directory.value.files.first { it.name == "notes.txt" }, place) }
+        waitFor("the download") { browser.transfers.value.last().status.value == Transfer.Status.Done }
+        assertEquals("from the server", saved.toString())
+        assertTrue(Browser.transferFolder(app.activity.application).list()!!.isEmpty())
+
+        app.onNodeWithContentDescription("Actions for notes.txt").performClick()
+        tap("Permissions")
+        picture("10-permissions")
+        tap("Cancel")
+        app.onNodeWithContentDescription("Actions for Pictures").performClick()
+        tap("Delete")
+        picture("10-delete")
+        tap("Delete")
+        waitFor("the deletion") { !far.resolve("Pictures").exists() && !browser.directory.value.busy }
+        assertEquals(null, browser.directory.value.error)
+
+        app.onNodeWithContentDescription("Disconnect").performClick()
+        waitFor("no browser") { model.ui.value.browsers.isEmpty() && model.ui.value.page == null }
+    }
+
+    @Test
+    fun aPortIsForwarded() = withHost { server ->
+        val port = ServerSocket(0).use { it.localPort }
+        tap("Forwarding")
+        app.onNodeWithContentDescription("Add").performClick()
+        type("Name", "ssh, again")
+        type("Port to open", port.toString())
+        type("Destination port", server.port.toString())
+        picture("11-forward")
+        tap("Save")
+        waitFor("the rule") { model.ui.value.library.forwards.size == 1 && model.ui.value.page == null }
+        app.onNodeWithContentDescription("ssh, again").performClick()
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        val run = model.ui.value.forwards.values.single()
+        waitFor("the forward") { run.status.value == Tab.Status.Open }
+        picture("11-forwards")
+        val greeting = Socket("127.0.0.1", port).use { it.getInputStream().bufferedReader().readLine() }
+        assertTrue(greeting, greeting.startsWith("SSH-2.0-"))
+
+        // Without its rule there would be no switch to turn it off with.
+        app.runOnUiThread { model.delete(model.ui.value.library.forwards.single()) }
+        waitFor("the end") { run.status.value == Tab.Status.Ended(null) }
+        waitFor("the closed port") { runCatching { Socket("127.0.0.1", port).close() }.isFailure }
+    }
+
+    @Test
+    fun screenshotsAreBlockedUntilAllowed() {
+        fun blocked() = app.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+        createVaultWithoutBackup()
+        assertTrue(blocked())
+        tap("Settings")
+        app.onNodeWithContentDescription("Allow screenshots").performScrollTo().performClick()
+        waitFor("screenshots") { !blocked() }
+        picture("12-settings")
+        app.onNodeWithContentDescription("Allow screenshots").performClick()
+        waitFor("none again") { blocked() }
     }
 
     @Test

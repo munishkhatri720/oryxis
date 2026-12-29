@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -56,9 +57,18 @@ fun Hosts(ui: UiState, model: AppModel) {
     }
     LazyColumn {
         ui.copies?.let { item { BackupWarning(it, model) } }
-        if (ui.tabs.isNotEmpty()) {
+        if (ui.tabs.isNotEmpty() || ui.browsers.isNotEmpty()) {
             header { stringResource(R.string.open_sessions) }
-            items(ui.tabs) { SessionRow(it, model) }
+            items(ui.tabs) { tab ->
+                val status by tab.status.collectAsStateWithLifecycle()
+                SessionRow(tab.host, status, R.drawable.ic_terminal, { model.show(tab) }) { model.close(tab) }
+            }
+            items(ui.browsers) { browser ->
+                val status by browser.status.collectAsStateWithLifecycle()
+                SessionRow(browser.host, status, R.drawable.ic_folder, { model.show(Page.Files(browser)) }) {
+                    model.close(browser)
+                }
+            }
         }
         if (hosts.isEmpty()) {
             item { Text(stringResource(R.string.no_hosts), Modifier.padding(16.dp)) }
@@ -82,23 +92,19 @@ fun Hosts(ui: UiState, model: AppModel) {
 }
 
 @Composable
-private fun SessionRow(tab: Tab, model: AppModel) {
-    val status by tab.status.collectAsStateWithLifecycle()
-    ListItem(
-        headlineContent = { Text(tab.host.label) },
-        supportingContent = {
-            when (val now = status) {
-                Tab.Status.Connecting -> Text(stringResource(R.string.connecting, tab.host.hostname))
-                Tab.Status.Open -> Text(address(tab.host))
-                is Tab.Status.Ended -> Text(now.error ?: stringResource(R.string.session_ended))
-            }
-        },
-        trailingContent = {
-            IconButton({ model.close(tab) }) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
-        },
-        modifier = Modifier.clickable { model.show(tab) },
-    )
-}
+private fun SessionRow(host: Host, status: Tab.Status, icon: Int, onOpen: () -> Unit, onClose: () -> Unit) = ListItem(
+    headlineContent = { Text(host.label) },
+    supportingContent = {
+        when (status) {
+            Tab.Status.Connecting -> Text(stringResource(R.string.connecting, host.hostname))
+            Tab.Status.Open -> Text(address(host))
+            is Tab.Status.Ended -> Text(status.error ?: stringResource(R.string.session_ended))
+        }
+    },
+    leadingContent = { Icon(painterResource(icon), null) },
+    trailingContent = { IconButton(onClose) { Icon(Icons.Filled.Close, stringResource(R.string.close)) } },
+    modifier = Modifier.clickable(onClick = onOpen),
+)
 
 private fun address(host: Host) = buildString {
     host.username?.let { append(it).append('@') }
@@ -115,8 +121,13 @@ private fun HostRow(host: Host, model: AppModel) = ListItem(
     trailingContent = {
         // The editor knows SSH hosts only and would lose what it hides.
         if (host.supported) {
-            IconButton({ model.show(Page.EditHost(host)) }) {
-                Icon(Icons.Filled.Edit, stringResource(R.string.edit))
+            Row {
+                IconButton({ model.browse(host) }) {
+                    Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files))
+                }
+                IconButton({ model.show(Page.EditHost(host)) }) {
+                    Icon(Icons.Filled.Edit, stringResource(R.string.edit))
+                }
             }
         }
     },
@@ -202,6 +213,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
         suggested.forEach { TextButton({ group = it }) { Text(it) } }
 
         Text(stringResource(R.string.jump_hosts), style = MaterialTheme.typography.labelLarge)
+        Text(stringResource(R.string.jump_hosts_text), style = MaterialTheme.typography.bodySmall)
         jumps.forEach { id ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val name = library.hosts.find { it.id == id }?.label ?: stringResource(R.string.missing_host)

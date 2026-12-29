@@ -22,6 +22,8 @@ pub enum MobileError {
     WrongPassphrase,
     #[error("GitHub cannot be reached. Check your internet connection. ({0})")]
     Offline(String),
+    #[error("{0} is there already")]
+    FileExists(String),
     #[error("Not found: {0}")]
     NotFound(String),
     #[error("{0}")]

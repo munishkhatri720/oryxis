@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -158,6 +159,7 @@ private fun Tabs(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit)
                 FilterChip(it === tab, { model.show(it) }, { Text(it.host.label) })
             }
         }
+        IconButton({ model.browse(tab.host) }) { Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files)) }
         IconButton(onSnippets) { Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.snippets)) }
         IconButton({ model.close(tab) }) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
     }
@@ -268,9 +270,9 @@ private fun SnippetSheet(snippets: List<Snippet>, onClose: () -> Unit, onChoose:
         }
     }
 
-/** Once: the shells run without it, only unannounced. */
+/** Once: connections run without it, only unannounced. */
 @Composable
-private fun AskForNotifications(settings: Settings) {
+fun AskForNotifications(settings: Settings) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     val context = LocalContext.current
     val asker = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}

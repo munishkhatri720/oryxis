@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 private val colors = darkColorScheme(
     primary = Color(0xFF7FD1AE),
@@ -30,15 +32,20 @@ private val colors = darkColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Passwords and shells: no screenshots, no preview in the app
-        // switcher.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        block(!model.settings.screenshotsAllowed.value)
+        lifecycleScope.launch { model.settings.screenshotsAllowed.collect { block(!it) } }
         enableEdgeToEdge()
         if (savedInstanceState == null) follow(intent)
         setContent {
             MaterialTheme(colorScheme = colors) { App(model) }
         }
     }
+
+    /** Passwords and shells: no screenshots and no preview in the app
+     *  switcher, unless the person allows them. */
+    private fun block(yes: Boolean) = window.setFlags(
+        if (yes) WindowManager.LayoutParams.FLAG_SECURE else 0, WindowManager.LayoutParams.FLAG_SECURE,
+    )
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)

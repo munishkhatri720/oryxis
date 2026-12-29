@@ -19,6 +19,14 @@ class Settings(context: Context) {
         lockAfter.value = minutes
     }
 
+    private val screenshots = MutableStateFlow(stored.getBoolean("screenshots", false))
+    val screenshotsAllowed = screenshots.asStateFlow()
+
+    fun allowScreenshots(yes: Boolean) {
+        stored.edit { putBoolean("screenshots", yes) }
+        screenshots.value = yes
+    }
+
     var fontSize: Float
         get() = stored.getFloat("font_size", 13f)
         set(size) = stored.edit { putFloat("font_size", size) }

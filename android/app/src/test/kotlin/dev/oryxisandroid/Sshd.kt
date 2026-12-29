@@ -26,6 +26,7 @@ class Sshd(private val dir: File, authorizedKey: String) : AutoCloseable {
             KbdInteractiveAuthentication no
             UsePAM no
             PermitRootLogin yes
+            Subsystem sftp internal-sftp
             """.trimIndent() + "\n",
         )
         // Started by root, it wants this directory.

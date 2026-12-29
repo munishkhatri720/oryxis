@@ -77,6 +77,11 @@ impl MobileVault {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
     }
 
+    /// For a dial, which pins the host key once the person trusts it.
+    pub(crate) fn shared_store(&self) -> Arc<Mutex<VaultStore>> {
+        Arc::clone(&self.store)
+    }
+
     pub(crate) fn unlocked(&self) -> Result<MutexGuard<'_, VaultStore>, MobileError> {
         let store = self.store();
         if store.is_locked() { Err(MobileError::Locked) } else { Ok(store) }
@@ -235,7 +240,7 @@ impl MobileVault {
             }
             plan
         };
-        session::open(plan, Arc::clone(&self.store), cols, rows, prompts, listener).await
+        session::open(plan, self.shared_store(), cols, rows, prompts, listener).await
     }
 
     /// Run one command on a host and return what it printed.
@@ -246,7 +251,7 @@ impl MobileVault {
         prompts: Arc<dyn ConnectPrompts>,
     ) -> Result<CommandResult, MobileError> {
         let plan = dial::plan(&*self.unlocked()?, parse_id(&host_id)?)?;
-        session::run(plan, Arc::clone(&self.store), &command, prompts).await
+        session::run(plan, self.shared_store(), &command, prompts).await
     }
 }
 

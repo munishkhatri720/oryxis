@@ -73,7 +73,7 @@ pub struct KnownServer {
     pub fingerprint: String,
 }
 
-fn named(label: &str) -> Result<&str, MobileError> {
+pub(crate) fn named(label: &str) -> Result<&str, MobileError> {
     match label.trim() {
         "" => Err(MobileError::Invalid("A name is needed".into())),
         label => Ok(label),

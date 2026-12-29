@@ -10,6 +10,8 @@ mod android;
 mod backup;
 mod dial;
 mod error;
+mod files;
+mod forwards;
 mod library;
 mod prompts;
 mod session;
@@ -22,6 +24,8 @@ pub use backup::{
     BackupStatus, RecoverySheet,
 };
 pub use error::MobileError;
+pub use files::{FileBrowser, FileKind, Progress, RemoteFile};
+pub use forwards::{stays_on_device, Forward, ForwardDirection, ForwardDraft, ForwardListener, RunningForward};
 pub use library::{Identity, IdentityDraft, Key, KeyKind, KnownServer, Snippet, SnippetDraft};
 pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt};
 pub use session::{CommandResult, SessionListener, TerminalSession};

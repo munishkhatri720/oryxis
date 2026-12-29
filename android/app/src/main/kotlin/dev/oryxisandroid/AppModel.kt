@@ -32,6 +32,8 @@ import kotlinx.coroutines.withContext
 import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.BackupStatus
 import uniffi.oryxis_mobile.ConnectPrompts
+import uniffi.oryxis_mobile.Forward
+import uniffi.oryxis_mobile.ForwardDraft
 import uniffi.oryxis_mobile.Host
 import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.HostKeyDecision
@@ -63,6 +65,8 @@ sealed interface Page {
     data class EditHost(val host: Host?) : Page
     data class EditIdentity(val identity: Identity?) : Page
     data class EditSnippet(val snippet: Snippet?) : Page
+    data class EditForward(val rule: Forward?) : Page
+    data class Files(val browser: Browser) : Page
     data object GenerateKey : Page
     data object ImportKey : Page
     data object Servers : Page
@@ -91,6 +95,7 @@ data class Library(
     val identities: List<Identity> = emptyList(),
     val snippets: List<Snippet> = emptyList(),
     val servers: List<KnownServer> = emptyList(),
+    val forwards: List<Forward> = emptyList(),
 )
 
 /** Where the vault is kept besides this phone. */
@@ -119,6 +124,9 @@ data class UiState(
     val tabs: List<Tab> = emptyList(),
     /** The tab in front, or `null` for the main sections. */
     val current: Tab? = null,
+    val browsers: List<Browser> = emptyList(),
+    /** The port forwards that were turned on, by their rule. */
+    val forwards: Map<String, ForwardRun> = emptyMap(),
 )
 
 /** Lives as long as the process. Called on the main thread. */
@@ -130,13 +138,15 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     val settings = Settings(app)
     val biometrics = BiometricUnlock(app)
 
-    /** How many shells are open or opening. */
+    /** How many connections are open or opening. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val live: Flow<Int> = state.map { it.tabs }.distinctUntilChanged().flatMapLatest { tabs ->
-        if (tabs.isEmpty()) {
+    val live: Flow<Int> = state.map { ui ->
+        ui.tabs.map { it.status } + ui.browsers.map { it.status } + ui.forwards.values.map { it.status }
+    }.distinctUntilChanged().flatMapLatest { statuses ->
+        if (statuses.isEmpty()) {
             flowOf(0)
         } else {
-            combine(tabs.map { it.status }) { all -> all.count { it !is Tab.Status.Ended } }
+            combine(statuses) { all -> all.count { it !is Tab.Status.Ended } }
         }
     }.distinctUntilChanged()
 
@@ -144,6 +154,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     init {
         work {
+            // Left by a process that was ended in the middle of a transfer.
+            Browser.transferFolder(app).deleteRecursively()
             vault = MobileVault.open(app.filesDir.resolve("vault.db").path)
             state.update { it.copy(phase = if (vault.isInitialized()) Phase.Locked else Phase.Create) }
         }
@@ -173,7 +185,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     var scanAtOnce = true
         private set
 
-    /** Forget the key and everything read with it. Shells stay open. */
+    /** Forget the key and everything read with it. Connections stay open. */
     fun lock(byHand: Boolean = false) {
         if (state.value.phase != Phase.Open) return
         scanAtOnce = !byHand
@@ -241,6 +253,14 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun delete(snippet: Snippet) = edit { vault.deleteSnippet(snippet.id) }
 
+    fun save(draft: ForwardDraft) = edit {
+        val id = vault.saveForward(draft)
+        // It runs as it was when it was turned on.
+        state.value.forwards[id]?.stop()
+    }
+
+    fun delete(rule: Forward) = edit { vault.deleteForward(rule.id) }
+
     fun forget(server: KnownServer) = work {
         vault.forgetServer(server.id)
         refresh()
@@ -265,8 +285,12 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private fun refresh() {
         val library = Library(
             vault.hosts(), vault.groups(), vault.keys(), vault.identities(), vault.snippets(), vault.knownServers(),
+            vault.forwards(),
         )
         state.update { it.copy(library = library) }
+        // Deleted here or on another device: nothing would be left to turn it off with.
+        val rules = library.forwards.map { it.id }
+        state.value.forwards.forEach { (id, run) -> if (id !in rules) run.stop() }
     }
 
     // Backup and sync.
@@ -455,7 +479,43 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         }
     }
 
-    fun disconnectAll() = state.value.tabs.forEach { it.disconnect() }
+    fun disconnectAll() {
+        state.value.tabs.forEach { it.disconnect() }
+        state.value.browsers.forEach { it.close() }
+        state.value.forwards.values.forEach { it.stop() }
+    }
+
+    // Files and port forwards.
+
+    fun browse(host: Host) {
+        val open = state.value.browsers.find { it.host.id == host.id }
+        val browser = open ?: Browser(host, app, scope) { vault.browse(host.id, this) }
+        if (open?.status?.value is Tab.Status.Ended) open.reconnect()
+        state.update { it.copy(browsers = if (open == null) it.browsers + browser else it.browsers) }
+        show(Page.Files(browser))
+        SessionService.start(app)
+    }
+
+    fun reconnect(browser: Browser) {
+        browser.reconnect()
+        SessionService.start(app)
+    }
+
+    fun close(browser: Browser) {
+        browser.close()
+        state.update { it.copy(browsers = it.browsers - browser) }
+    }
+
+    fun start(rule: Forward) {
+        state.value.forwards[rule.id]?.stop()
+        val run = ForwardRun(scope, app.getString(R.string.connection_lost)) { vault.startForward(rule.id, this, it) }
+        state.update { it.copy(forwards = it.forwards + (rule.id to run)) }
+        SessionService.start(app)
+    }
+
+    fun stop(rule: Forward) {
+        state.value.forwards[rule.id]?.stop()
+    }
 
     private fun dial(host: Host): Tab {
         val tab = Tab(host) { text -> scope.launch { copy(text) } }

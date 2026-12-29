@@ -37,16 +37,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uniffi.oryxis_mobile.HostKeyDecision
 
-private enum class Section(@StringRes val title: Int, val icon: ImageVector) {
+private enum class Section(@StringRes val title: Int, val icon: ImageVector?) {
     Hosts(R.string.hosts, Icons.Filled.Home),
     Keys(R.string.keys, Icons.Filled.Person),
     Snippets(R.string.snippets, Icons.AutoMirrored.Filled.List),
+    Forwards(R.string.forwards, null),
     Settings(R.string.settings, Icons.Filled.Settings),
 }
 
@@ -77,6 +79,8 @@ private fun OpenVault(ui: UiState, model: AppModel) {
         is Page.EditHost -> EditHost(page.host, ui, model, back)
         is Page.EditIdentity -> EditIdentity(page.identity, ui, model, back)
         is Page.EditSnippet -> EditSnippet(page.snippet, ui, model, back)
+        is Page.EditForward -> EditForward(page.rule, ui, model, back)
+        is Page.Files -> Files(page.browser, model, back)
         Page.GenerateKey -> GenerateKey(ui, model, back)
         Page.ImportKey -> ImportKey(ui, model, back)
         Page.Servers -> Servers(ui, model, back)
@@ -115,7 +119,9 @@ private fun Sections(section: Section, onSection: (Section) -> Unit, ui: UiState
                     NavigationBarItem(
                         selected = it == section,
                         onClick = { onSection(it) },
-                        icon = { Icon(it.icon, null) },
+                        icon = {
+                            if (it.icon != null) Icon(it.icon, null) else Icon(painterResource(R.drawable.ic_forward), null)
+                        },
                         label = { Text(stringResource(it.title)) },
                     )
                 }
@@ -126,6 +132,7 @@ private fun Sections(section: Section, onSection: (Section) -> Unit, ui: UiState
                 Section.Hosts -> AddButton { model.show(Page.EditHost(null)) }
                 Section.Keys -> AddKeyMenu(model)
                 Section.Snippets -> AddButton { model.show(Page.EditSnippet(null)) }
+                Section.Forwards -> AddButton { model.show(Page.EditForward(null)) }
                 Section.Settings -> Unit
             }
         },
@@ -136,6 +143,7 @@ private fun Sections(section: Section, onSection: (Section) -> Unit, ui: UiState
                 Section.Hosts -> Hosts(ui, model)
                 Section.Keys -> Keys(ui, model)
                 Section.Snippets -> Snippets(ui, model)
+                Section.Forwards -> Forwards(ui, model)
                 Section.Settings -> SettingsList(ui, model)
             }
         }

@@ -9,8 +9,8 @@ snippets; a terminal with tabs, an extra key row, selection and pinch zoom;
 shells that stay open in the background; fingerprint or face unlock and
 automatic locking; an encrypted backup in a private GitHub repository, with
 restore on a new phone and a recovery sheet; sync with other devices, over the
-local network or a relay; encrypted `.oryxis` files. No SFTP or port
-forwarding yet.
+local network or a relay; encrypted `.oryxis` files. A file browser
+(SFTP) with a transfer queue; local, remote and SOCKS port forwards.
 
 ## Backup and sync
 

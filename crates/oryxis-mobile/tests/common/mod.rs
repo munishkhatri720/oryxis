@@ -58,12 +58,19 @@ impl Server {
         std::fs::write(dir.path().join("authorized_keys"), authorized).unwrap();
         let config = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {0}/host_key\nAuthorizedKeysFile {0}/authorized_keys\n\
-             PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\n",
+             PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\n\
+             Subsystem sftp internal-sftp\n",
             dir.path().display()
         );
         std::fs::write(dir.path().join("sshd_config"), config).unwrap();
         let process = spawn(dir.path(), port);
         Self { process, port, dir }
+    }
+
+    /// End every connection, as a lost network does: the processes that
+    /// serve them are children of the one that listens.
+    pub fn cut(&self) {
+        let _ = Command::new("pkill").arg("-P").arg(self.process.id().to_string()).status();
     }
 
     /// The same address, answering with another key: what an interception

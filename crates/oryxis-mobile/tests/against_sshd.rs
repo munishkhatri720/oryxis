@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use oryxis_core::models::connection::{AuthMethod, Connection};
 use oryxis_mobile::{
+    FileKind, ForwardDirection, ForwardDraft, ForwardListener, Progress, stays_on_device,
     HostAuth, HostDraft, HostKeyDecision, IdentityDraft, KeyKind, KeyModifiers, MobileError,
     MobileVault, ScreenFrame, SessionListener, SnippetDraft, TerminalKey, TerminalSession,
 };
@@ -184,6 +185,152 @@ async fn a_host_is_reached_through_another() {
     assert_eq!(vault.groups().unwrap(), ["Work", "Work / Web"]);
     let to_itself = HostDraft { id: Some(inner.clone()), jump_hosts: vec![inner], ..draft };
     assert!(matches!(vault.save_host(to_itself), Err(MobileError::Invalid(_))));
+}
+
+#[tokio::test]
+async fn files_are_copied_both_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_server, host) = desktop_vault(&dir.path().join("vault.db"));
+    let vault = MobileVault::open(dir.path().join("vault.db").display().to_string()).unwrap();
+    vault.unlock(PASSWORD.into()).unwrap();
+    let files = vault.browse(host, Answer::new(HostKeyDecision::Once)).await.unwrap();
+    assert!(files.home().await.unwrap().starts_with('/'));
+
+    let far = dir.path().join("far");
+    let at = |name: &str| far.join(name).display().to_string();
+    files.make_directory(at("")).await.unwrap();
+    files.make_directory(at("Sub dir")).await.unwrap();
+    std::fs::write(far.join("Sub dir/inside"), "x").unwrap();
+
+    // Large enough for the parallel path, and one below it.
+    let big: Vec<u8> = (0..9_000_000u32).map(|i| (i % 251) as u8).collect();
+    let near = dir.path().join("near").display().to_string();
+    for bytes in [&big[..], b"#!/bin/sh\n"] {
+        std::fs::write(&near, bytes).unwrap();
+        let progress = Arc::new(Progress::new());
+        files.upload(near.clone(), at("it's.sh"), true, progress.clone()).await.unwrap();
+        assert_eq!(progress.bytes(), bytes.len() as u64);
+        assert_eq!(std::fs::read(far.join("it's.sh")).unwrap(), bytes);
+        files.set_mode(at("it's.sh"), 0o750).await.unwrap();
+        let back = dir.path().join("back").display().to_string();
+        files.download(at("it's.sh"), back.clone(), progress).await.unwrap();
+        assert_eq!(std::fs::read(back).unwrap(), bytes);
+    }
+
+    // Replaced only when told to, through a link, and with its mode kept.
+    std::os::unix::fs::symlink("it's.sh", far.join("link")).unwrap();
+    std::fs::write(&near, "new").unwrap();
+    let progress = Arc::new(Progress::new());
+    let kept = files.upload(near.clone(), at("link"), false, progress.clone()).await;
+    assert!(matches!(kept, Err(MobileError::FileExists(_))));
+    files.upload(near.clone(), at("link"), true, progress.clone()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(far.join("it's.sh")).unwrap(), "new");
+    assert!(matches!(files.upload(near, at("Sub dir"), true, progress).await, Err(MobileError::Invalid(_))));
+
+    let listed = files.list(at("")).await.unwrap();
+    let shown: Vec<_> = listed.iter().map(|f| (f.name.as_str(), f.kind, f.mode)).collect();
+    assert_eq!(shown[0].1, FileKind::Directory);
+    assert_eq!(shown[1], ("it's.sh", FileKind::File, Some(0o750)));
+    assert_eq!((shown[2].0, shown[2].1, shown.len()), ("link", FileKind::Link, 3));
+    std::os::unix::fs::symlink("Sub dir", far.join("to dir")).unwrap();
+    assert_eq!(files.kind(at("to dir")).await.unwrap(), FileKind::Directory);
+
+    assert!(matches!(files.rename(at("link"), at("Sub dir")).await, Err(MobileError::FileExists(_))));
+    files.rename(at("link"), at("renamed")).await.unwrap();
+    // A link to a directory goes without what is in it.
+    files.delete(at("to dir"), FileKind::Link).await.unwrap();
+    assert!(far.join("Sub dir/inside").exists());
+    files.delete(at("Sub dir"), FileKind::Directory).await.unwrap();
+    files.delete(at("renamed"), FileKind::Link).await.unwrap();
+    assert_eq!(files.list(at("")).await.unwrap().len(), 1);
+
+    files.disconnect().await;
+    assert!(files.list(at("")).await.is_err() && !files.is_alive());
+}
+
+#[derive(Default)]
+struct Stopped(tokio::sync::Notify);
+
+impl ForwardListener for Stopped {
+    fn stopped(&self) {
+        self.0.notify_one();
+    }
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}
+
+/// The greeting of the SSH server behind `port`.
+async fn greeting(port: u16, first: &[u8], skip: usize) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream.write_all(first).await.unwrap();
+    let mut got = vec![0; skip + 8];
+    let read = tokio::time::timeout(Duration::from_secs(20), stream.read_exact(&mut got)).await;
+    read.expect("an answer").unwrap();
+    String::from_utf8_lossy(&got[skip..]).into_owned()
+}
+
+#[tokio::test]
+async fn ports_are_forwarded_three_ways() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.db");
+    let (server, host) = desktop_vault(&path);
+    let vault = MobileVault::open(path.display().to_string()).unwrap();
+    vault.unlock(PASSWORD.into()).unwrap();
+
+    let draft = |direction| ForwardDraft {
+        id: None,
+        label: "ssh".into(),
+        direction,
+        host_id: host.clone(),
+        listen_host: String::new(),
+        listen_port: free_port(),
+        target_host: "127.0.0.1".into(),
+        target_port: server.port,
+    };
+    // SOCKS5: no login, then connect to 127.0.0.1 at the server's port. The
+    // answers are 2 and 10 bytes long.
+    let mut socks = vec![5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1];
+    socks.extend(server.port.to_be_bytes());
+    for (direction, first, skip) in [
+        (ForwardDirection::Local, &[][..], 0),
+        (ForwardDirection::Remote, &[][..], 0),
+        (ForwardDirection::Dynamic, &socks[..], 12),
+    ] {
+        let rule = draft(direction);
+        let id = vault.save_forward(rule.clone()).unwrap();
+        let stopped = Arc::new(Stopped::default());
+        let running =
+            vault.start_forward(id.clone(), Answer::new(HostKeyDecision::Trust), stopped.clone()).await.unwrap();
+        assert_eq!(greeting(rule.listen_port, first, skip).await, "SSH-2.0-", "{direction:?}");
+        running.stop().await;
+        tokio::time::timeout(Duration::from_secs(10), stopped.0.notified()).await.expect("the end");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(std::net::TcpStream::connect(("127.0.0.1", rule.listen_port)).is_err(), "{direction:?}");
+        vault.delete_forward(id).unwrap();
+    }
+
+    // A lost connection is told of.
+    let id = vault.save_forward(draft(ForwardDirection::Local)).unwrap();
+    let saved = vault.forwards().unwrap().remove(0);
+    assert_eq!((saved.id.as_str(), saved.listen_host.as_str()), (id.as_str(), "127.0.0.1"));
+    let stopped = Arc::new(Stopped::default());
+    let low = ForwardDraft { listen_port: 80, ..draft(ForwardDirection::Local) };
+    let low = vault.save_forward(low).unwrap();
+    let trust = Answer::new(HostKeyDecision::Trust);
+    assert!(matches!(
+        vault.start_forward(low, trust.clone(), stopped.clone()).await,
+        Err(MobileError::Invalid(_))
+    ));
+    let _running = vault.start_forward(id, trust, stopped.clone()).await.unwrap();
+    server.cut();
+    tokio::time::timeout(Duration::from_secs(20), stopped.0.notified()).await.expect("the loss");
+
+    let nowhere = ForwardDraft { target_host: " ".into(), ..draft(ForwardDirection::Local) };
+    assert!(matches!(vault.save_forward(nowhere), Err(MobileError::Invalid(_))));
+    assert!(stays_on_device("localhost".into()) && !stays_on_device("0.0.0.0".into()));
 }
 
 #[test]

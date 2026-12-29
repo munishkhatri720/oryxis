@@ -17,6 +17,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +71,17 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
             { if (it == 0) now else resources.getQuantityString(R.plurals.minutes, it, it) },
         ) { if (it != null) model.settings.setLockAfter(it) }
     }
+    val screenshots by model.settings.screenshotsAllowed.collectAsStateWithLifecycle()
+    val name = stringResource(R.string.screenshots)
+    ListItem(
+        headlineContent = { Text(name) },
+        supportingContent = {
+            Text(stringResource(if (screenshots) R.string.screenshots_on else R.string.screenshots_off))
+        },
+        trailingContent = {
+            Switch(screenshots, model.settings::allowScreenshots, Modifier.semantics { contentDescription = name })
+        },
+    )
     Entry(R.string.known_servers, ui.library.servers.size.toString()) { model.show(Page.Servers) }
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
