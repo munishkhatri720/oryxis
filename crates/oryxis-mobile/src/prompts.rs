@@ -1,0 +1,124 @@
+//! The questions a dial can stop on. The app answers them; an app that
+//! cannot (the prompt was dismissed, the screen is gone) answers no.
+
+use std::sync::{Arc, Mutex};
+
+use oryxis_core::models::known_host::KnownHost;
+use oryxis_ssh::{HostKeyQuery, HostKeyStatus, KbiQuery, SshEngine};
+use oryxis_vault::VaultStore;
+use zeroize::Zeroizing;
+
+/// A server key the vault does not vouch for.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct HostKeyPrompt {
+    pub hostname: String,
+    pub port: u16,
+    pub key_type: String,
+    pub fingerprint: String,
+    /// The fingerprint trusted until now, when the key CHANGED: a possible
+    /// interception, to be shown as one. `None` is a first connection.
+    pub previous_fingerprint: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum HostKeyDecision {
+    Reject,
+    /// Connect this time and ask again on the next.
+    Once,
+    /// Connect and pin the key in the vault.
+    Trust,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LoginField {
+    pub label: String,
+    /// Whether the typed text may be shown (a code) or not (a password).
+    pub echo: bool,
+}
+
+/// A round of questions from the server: a password, a one-time code.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LoginPrompt {
+    pub title: String,
+    pub instructions: String,
+    pub fields: Vec<LoginField>,
+}
+
+/// Implemented by the app.
+#[uniffi::export(with_foreign)]
+#[async_trait::async_trait]
+pub trait ConnectPrompts: Send + Sync {
+    async fn host_key(&self, prompt: HostKeyPrompt) -> HostKeyDecision;
+    /// One answer per field, in order; `None` cancels the login.
+    async fn login(&self, prompt: LoginPrompt) -> Option<Vec<String>>;
+}
+
+/// Route the engine's questions to `prompts`. The bridges end by
+/// themselves: the engine owns the only senders.
+pub(crate) fn attach(
+    engine: SshEngine,
+    vault: Arc<Mutex<VaultStore>>,
+    prompts: Arc<dyn ConnectPrompts>,
+) -> SshEngine {
+    let (key_tx, mut key_rx) =
+        tokio::sync::mpsc::channel::<(HostKeyQuery, tokio::sync::oneshot::Sender<bool>)>(1);
+    let asker = Arc::clone(&prompts);
+    tokio::spawn(async move {
+        while let Some((query, answer)) = key_rx.recv().await {
+            let decision = asker.host_key(prompt_for(&query)).await;
+            if decision == HostKeyDecision::Trust {
+                pin(&vault, &query);
+            }
+            let _ = answer.send(decision != HostKeyDecision::Reject);
+        }
+    });
+
+    let (login_tx, mut login_rx) =
+        tokio::sync::mpsc::channel::<(KbiQuery, tokio::sync::oneshot::Sender<Option<Vec<String>>>)>(1);
+    tokio::spawn(async move {
+        while let Some((query, answer)) = login_rx.recv().await {
+            let expected = query.prompts.len();
+            let prompt = LoginPrompt {
+                title: query.name,
+                instructions: query.instructions,
+                fields: query
+                    .prompts
+                    .into_iter()
+                    .map(|p| LoginField { label: p.prompt, echo: p.echo })
+                    .collect(),
+            };
+            let answers = prompts.login(prompt).await.filter(|a| a.len() == expected);
+            let _ = answer.send(answers);
+        }
+    });
+
+    engine.with_host_key_ask(key_tx).with_kbi_ask(login_tx)
+}
+
+fn prompt_for(query: &HostKeyQuery) -> HostKeyPrompt {
+    HostKeyPrompt {
+        hostname: query.hostname.clone(),
+        port: query.port,
+        key_type: query.key_type.clone(),
+        fingerprint: query.fingerprint.clone(),
+        previous_fingerprint: match &query.status {
+            HostKeyStatus::Changed { old_fingerprint, .. } => Some(old_fingerprint.clone()),
+            HostKeyStatus::Known | HostKeyStatus::Unknown => None,
+        },
+    }
+}
+
+fn pin(vault: &Mutex<VaultStore>, query: &HostKeyQuery) {
+    let host = KnownHost::new(&query.hostname, query.port, &query.key_type, &query.fingerprint);
+    let vault = vault.lock().unwrap_or_else(|p| p.into_inner());
+    if let Err(e) = vault.save_known_host(&host) {
+        // The person said yes to this connection either way; the next one
+        // simply asks again.
+        tracing::warn!("could not pin the host key: {e}");
+    }
+}
+
+/// A secret that crossed the interface as a plain `String`, wiped once used.
+pub(crate) fn secret(text: String) -> Zeroizing<String> {
+    Zeroizing::new(text)
+}

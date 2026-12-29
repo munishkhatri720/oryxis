@@ -1,0 +1,35 @@
+[package]
+name = "oryxis-mobile"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "The Oryxis engine for the Android app: vault and SSH behind a UniFFI interface"
+
+[lib]
+# `cdylib` is what the APK loads; `lib` is for the integration tests.
+crate-type = ["cdylib", "lib"]
+name = "oryxis_mobile"
+
+[[bin]]
+# Writes the Kotlin side of the interface (see android/README.md).
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+oryxis-core = { workspace = true }
+oryxis-vault = { workspace = true }
+oryxis-ssh = { workspace = true }
+uniffi = { version = "0.33", features = ["tokio"] }
+async-trait = "0.1"
+tokio = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

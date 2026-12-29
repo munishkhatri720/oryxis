@@ -35,6 +35,7 @@ members = [
     "crates/oryxis-plugin-signer",
     "crates/oryxis-app",
     "crates/oryxis-mcp",
+    "crates/oryxis-mobile",
 ]
 # The GIF plugin is deliberately OUTSIDE the workspace: it exists to
 # keep agg's render stack (gifski, resvg, fontdb) out of the app, and

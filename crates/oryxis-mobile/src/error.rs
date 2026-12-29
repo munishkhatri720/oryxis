@@ -1,0 +1,42 @@
+use oryxis_ssh::SshError;
+use oryxis_vault::VaultError;
+
+/// What a call can fail with. The app branches on the variants it can act
+/// on (a wrong password, a locked vault); everything else is a text to show.
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+#[uniffi(flat_error)]
+pub enum MobileError {
+    #[error("The vault is locked")]
+    Locked,
+    #[error("Wrong vault password")]
+    WrongPassword,
+    #[error("The vault password cannot be empty")]
+    EmptyPassword,
+    #[error("A vault already exists here")]
+    AlreadyExists,
+    #[error("Not found: {0}")]
+    NotFound(String),
+    #[error("{0}")]
+    Invalid(String),
+    #[error("{0}")]
+    Vault(String),
+    #[error("{0}")]
+    Connection(String),
+}
+
+impl From<VaultError> for MobileError {
+    fn from(e: VaultError) -> Self {
+        match e {
+            VaultError::Locked => Self::Locked,
+            VaultError::InvalidPassword => Self::WrongPassword,
+            VaultError::NotFound(what) => Self::NotFound(what),
+            other => Self::Vault(other.to_string()),
+        }
+    }
+}
+
+impl From<SshError> for MobileError {
+    fn from(e: SshError) -> Self {
+        Self::Connection(e.to_string())
+    }
+}

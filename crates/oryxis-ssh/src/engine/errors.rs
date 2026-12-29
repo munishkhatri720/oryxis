@@ -254,6 +254,33 @@ pub struct HostKeyQuery {
 /// Sync callback that checks known hosts and returns the status.
 pub type HostKeyCheckCallback = Arc<dyn Fn(&str, u16, &str, &str) -> HostKeyStatus + Send + Sync>;
 
+/// What the pinned keys say about the one a server just offered.
+///
+/// An endpoint pinned under another algorithm is `Changed`, never
+/// `Unknown`: a man in the middle who speaks only that other algorithm
+/// would otherwise get the first-connection question, with no word that a
+/// different key is already trusted there. A server that really switched
+/// asks once; accepting pins the new key beside the old one.
+pub fn known_host_status(
+    hosts: &[oryxis_core::models::known_host::KnownHost],
+    host: &str,
+    port: u16,
+    key_type: &str,
+    fingerprint: &str,
+) -> HostKeyStatus {
+    let pinned = || hosts.iter().filter(|h| h.hostname == host && h.port == port);
+    match pinned().find(|h| h.key_type == key_type).or_else(|| pinned().next()) {
+        Some(h) if h.key_type == key_type && h.fingerprint == fingerprint => {
+            HostKeyStatus::Known
+        }
+        Some(h) => HostKeyStatus::Changed {
+            old_key_type: h.key_type.clone(),
+            old_fingerprint: h.fingerprint.clone(),
+        },
+        None => HostKeyStatus::Unknown,
+    }
+}
+
 /// Channel for asking the UI to verify a host key. The UI sends `true` (accept) or `false` (reject).
 pub type HostKeyAskSender = tokio::sync::mpsc::Sender<(HostKeyQuery, tokio::sync::oneshot::Sender<bool>)>;
 

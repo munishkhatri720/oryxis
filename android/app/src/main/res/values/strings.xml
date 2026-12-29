@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Oryxis Mobile (unofficial)</string>
+    <string name="create_title">Create your vault</string>
+    <string name="create_hint">This password encrypts everything on this phone. Nobody can reset it.</string>
+    <string name="unlock_title">Unlock your vault</string>
+    <string name="vault_password">Vault password</string>
+    <string name="repeat_password">Repeat the password</string>
+    <string name="passwords_differ">The passwords are different</string>
+    <string name="create">Create</string>
+    <string name="unlock">Unlock</string>
+    <string name="lock">Lock</string>
+    <string name="hosts">Hosts</string>
+    <string name="no_hosts">No hosts yet. Add one to connect.</string>
+    <string name="add_host">Add host</string>
+    <string name="address">Address</string>
+    <string name="port">Port</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="save">Save</string>
+    <string name="delete">Delete</string>
+    <string name="cancel">Cancel</string>
+    <string name="back">Back</string>
+    <string name="command">Command</string>
+    <string name="run">Run</string>
+    <string name="exit_code">Exit code %1$d</string>
+    <string name="new_host_title">First connection</string>
+    <string name="new_host_text">Compare this fingerprint with the one your server shows before you trust it.</string>
+    <string name="changed_host_title">The server\'s key changed</string>
+    <string name="changed_host_text">Someone may be intercepting this connection. Continue only if you know why the key changed.</string>
+    <string name="previous_fingerprint">Trusted until now: %1$s</string>
+    <string name="trust">Trust</string>
+    <string name="just_once">Just once</string>
+    <string name="reject">Reject</string>
+    <string name="login">Log in</string>
+    <string name="submit">Submit</string>
+</resources>

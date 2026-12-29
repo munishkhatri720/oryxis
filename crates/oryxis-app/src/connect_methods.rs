@@ -828,32 +828,7 @@ mod tests {
     }
 }
 
-/// What the pinned keys say about the one a server just offered.
-///
-/// An endpoint pinned under another algorithm is `Changed`, never
-/// `Unknown`: a man in the middle who speaks only that other algorithm
-/// would otherwise get the first-connection question, with no word that a
-/// different key is already trusted there. A server that really switched
-/// asks once; accepting pins the new key beside the old one.
-pub(crate) fn known_host_status(
-    hosts: &[oryxis_core::models::known_host::KnownHost],
-    host: &str,
-    port: u16,
-    key_type: &str,
-    fingerprint: &str,
-) -> oryxis_ssh::HostKeyStatus {
-    let pinned = || hosts.iter().filter(|h| h.hostname == host && h.port == port);
-    match pinned().find(|h| h.key_type == key_type).or_else(|| pinned().next()) {
-        Some(h) if h.key_type == key_type && h.fingerprint == fingerprint => {
-            oryxis_ssh::HostKeyStatus::Known
-        }
-        Some(h) => oryxis_ssh::HostKeyStatus::Changed {
-            old_key_type: h.key_type.clone(),
-            old_fingerprint: h.fingerprint.clone(),
-        },
-        None => oryxis_ssh::HostKeyStatus::Unknown,
-    }
-}
+pub(crate) use oryxis_ssh::known_host_status;
 
 #[cfg(test)]
 mod known_host_status_tests {
