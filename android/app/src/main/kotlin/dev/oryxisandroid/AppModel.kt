@@ -37,6 +37,7 @@ import uniffi.oryxis_mobile.BackupService
 import uniffi.oryxis_mobile.BackupStatus
 import uniffi.oryxis_mobile.BrowserSignIn
 import uniffi.oryxis_mobile.ConnectPrompts
+import uniffi.oryxis_mobile.DesktopKind
 import uniffi.oryxis_mobile.Forward
 import uniffi.oryxis_mobile.ForwardDraft
 import uniffi.oryxis_mobile.Host
@@ -70,6 +71,8 @@ sealed interface Page {
     data class EditSnippet(val snippet: Snippet?) : Page
     data class EditForward(val rule: Forward?) : Page
     data class Files(val browser: Browser) : Page
+    data class EditDesktop(val host: Host?) : Page
+    data class Desktop(val desktop: dev.oryxisandroid.Desktop) : Page
     data object GenerateKey : Page
     data object ImportKey : Page
     data object Servers : Page
@@ -91,6 +94,7 @@ sealed interface Page {
 sealed interface Question {
     data class HostKey(val prompt: HostKeyPrompt, val answer: CompletableDeferred<HostKeyDecision>) : Question
     data class Login(val prompt: LoginPrompt, val answer: CompletableDeferred<List<String>?>) : Question
+    data class Unencrypted(val host: Host, val answer: CompletableDeferred<Boolean>) : Question
 }
 
 /** What the open vault holds. */
@@ -140,6 +144,7 @@ data class UiState(
     val copied: Copied? = null,
     /** The port forwards that were turned on, by their rule. */
     val forwards: Map<String, ForwardRun> = emptyMap(),
+    val desktops: List<Desktop> = emptyList(),
 )
 
 /** Lives as long as the process. Called on the main thread. */
@@ -154,7 +159,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     /** How many connections are open or opening. */
     @OptIn(ExperimentalCoroutinesApi::class)
     val live: Flow<Int> = state.map { ui ->
-        ui.tabs.map { it.status } + ui.browsers.map { it.status } + ui.forwards.values.map { it.status }
+        ui.tabs.map { it.status } + ui.browsers.map { it.status } + ui.forwards.values.map { it.status } +
+            ui.desktops.map { it.status }
     }.distinctUntilChanged().flatMapLatest { statuses ->
         if (statuses.isEmpty()) {
             flowOf(0)
@@ -211,8 +217,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.browsers.forEach(Browser::forgetUnfinished)
         state.update {
             it.copy(
-                phase = Phase.Locked, library = Library(), copies = null, page = null, account = null, offer = null,
-                error = null,
+                phase = Phase.Locked, library = Library(), copies = null, account = null, offer = null,
+                // A remote desktop is there again after the unlock.
+                page = it.page as? Page.Desktop, error = null,
             )
         }
     }
@@ -317,7 +324,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.update { it.copy(page = null) }
     }
 
-    private suspend fun opened(page: Page? = null) {
+    private suspend fun opened(page: Page? = state.value.page as? Page.Desktop) {
         refresh()
         state.update { it.copy(phase = Phase.Open, page = page, account = null) }
         try {
@@ -572,6 +579,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.tabs.forEach { it.disconnect() }
         state.value.browsers.forEach { it.close() }
         state.value.forwards.values.forEach { it.stop() }
+        state.value.desktops.forEach { it.disconnect() }
         cancelSignIn()
     }
 
@@ -610,6 +618,60 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun stop(rule: Forward) {
         state.value.forwards[rule.id]?.stop()
+    }
+
+    // Remote desktops.
+
+    /** The addresses the person agreed to use without encryption, as long
+     *  as the app runs. */
+    private val unencrypted = mutableSetOf<Pair<String, UShort>>()
+
+    fun openDesktop(asked: Host) {
+        // As it is now: it may have been edited since.
+        val host = state.value.library.hosts.find { it.id == asked.id } ?: asked
+        val old = state.value.desktops.find { it.host.id == host.id }
+        val desktop = old?.takeIf { it.status.value !is Tab.Status.Ended } ?: dialDesktop(host)
+        state.update { it.copy(desktops = it.desktops.filter { open -> open !== old } + desktop) }
+        show(Page.Desktop(desktop))
+        SessionService.start(app)
+    }
+
+    fun close(desktop: Desktop) {
+        desktop.disconnect()
+        state.update {
+            it.copy(desktops = it.desktops - desktop, page = it.page.takeIf { page -> page != Page.Desktop(desktop) })
+        }
+    }
+
+    private fun dialDesktop(host: Host): Desktop {
+        lateinit var desktop: Desktop
+        val agree = suspend {
+            withContext(Dispatchers.Main) {
+                val address = host.hostname to host.port
+                val yes = address in unencrypted || ask { Question.Unencrypted(host, it) }
+                if (yes) unencrypted += address
+                yes
+            }
+        }
+        desktop = Desktop(host, agree) { text ->
+            scope.launch {
+                // Only the desktop the person is looking at may do that.
+                if (state.value.run { phase == Phase.Open && page == Page.Desktop(desktop) } && leftAt == null) copy(text)
+            }
+        }
+        desktop.dial = scope.launch {
+            try {
+                val size = DesktopSize.ofScreen(host.desktop?.kind ?: DesktopKind.VNC)
+                desktop.opened(
+                    withContext(Dispatchers.Default) {
+                        vault.openDesktop(host.id, size.width, size.height, size.scale, this@AppModel, desktop)
+                    },
+                )
+            } catch (e: MobileException) {
+                desktop.failed(e.message)
+            }
+        }
+        return desktop
     }
 
     private fun dial(host: Host): Tab {

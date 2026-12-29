@@ -57,7 +57,7 @@ fun Hosts(ui: UiState, model: AppModel) {
     }
     LazyColumn {
         ui.copies?.let { item { BackupWarning(it, model) } }
-        if (ui.tabs.isNotEmpty() || ui.browsers.isNotEmpty()) {
+        if (ui.tabs.isNotEmpty() || ui.browsers.isNotEmpty() || ui.desktops.isNotEmpty()) {
             header { stringResource(R.string.open_sessions) }
             items(ui.tabs) { tab ->
                 val status by tab.status.collectAsStateWithLifecycle()
@@ -69,6 +69,7 @@ fun Hosts(ui: UiState, model: AppModel) {
                     model.close(browser)
                 }
             }
+            openDesktops(ui, model)
         }
         if (hosts.isEmpty()) {
             item { Text(stringResource(R.string.no_hosts), Modifier.padding(16.dp)) }
@@ -86,13 +87,15 @@ fun Hosts(ui: UiState, model: AppModel) {
         }
         found.forEach { (group, members) ->
             if (group.isNotEmpty()) header { group }
-            items(members, key = { it.id }) { HostRow(it, model) }
+            items(members, key = { it.id }) { host ->
+                host.desktop?.let { DesktopRow(host, it, model) } ?: HostRow(host, model)
+            }
         }
     }
 }
 
 @Composable
-private fun SessionRow(host: Host, status: Tab.Status, icon: Int, onOpen: () -> Unit, onClose: () -> Unit) = ListItem(
+fun SessionRow(host: Host, status: Tab.Status, icon: Int, onOpen: () -> Unit, onClose: () -> Unit) = ListItem(
     headlineContent = { Text(host.label) },
     supportingContent = {
         when (status) {
@@ -182,6 +185,9 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
             )
         },
     ) {
+        if (host == null) {
+            TextButton({ model.show(Page.EditDesktop(null)) }) { Text(stringResource(R.string.new_desktop_instead)) }
+        }
         Field(stringResource(R.string.address), address, keyboard = KeyboardType.Uri) { address = it }
         Field(stringResource(R.string.name), label) { label = it }
         Field(stringResource(R.string.port), port, keyboard = KeyboardType.Number) { port = it }

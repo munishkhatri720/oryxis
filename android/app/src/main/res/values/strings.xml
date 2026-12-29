@@ -335,4 +335,38 @@
     <string name="listen_host">Open it on (127.0.0.1 keeps it private)</string>
     <string name="open_on_network">Everyone on the same network as this phone can use this port.</string>
     <string name="open_on_server">Everyone who can reach the server can use this port, if the server allows it.</string>
+
+    <!-- Remote desktops -->
+    <string name="new_desktop_instead">A remote desktop (VNC or RDP) instead</string>
+    <string name="new_desktop">New remote desktop</string>
+    <string name="edit_desktop">Edit remote desktop</string>
+    <string name="protocol">Protocol</string>
+    <string name="through_ssh_host">Through an SSH host</string>
+    <string name="connect_directly">No, connect directly</string>
+    <string name="through_ssh_text">The connection goes through SSH, encrypted up to that host. The address is the one that host knows the desktop by, 127.0.0.1 for its own.</string>
+    <string name="vnc_unencrypted">Most VNC servers do not encrypt: others on the network can see the screen and what you type. Choose an SSH host to go through, if you have one.</string>
+    <string name="rdp_encrypted">RDP is encrypted. The first connection shows the server\'s certificate to compare.</string>
+    <string name="username_optional">Username (most VNC servers have none)</string>
+    <string name="desktop_ask_password">Leave it empty to be asked when you connect.</string>
+    <string name="share_clipboard">Share copied text with the desktop</string>
+    <string name="view_only">Only watch, send no keys or taps</string>
+    <string name="unencrypted_title">Not encrypted</string>
+    <string name="unencrypted_text">%1$s offers no encryption that proves who it is. Others on the network could see the screen, what you type and maybe the password. It is safer to edit the host and go through an SSH host.</string>
+    <string name="unencrypted_connect">Connect anyway</string>
+    <string name="desktop_picture">Remote desktop</string>
+    <string name="desktop_controls">Show the controls</string>
+    <string name="desktop_full_screen">Full screen</string>
+    <string name="desktop_reconnecting">The connection was lost. Connecting again…</string>
+    <string name="desktop_use_touch">Touch the desktop directly</string>
+    <string name="desktop_use_touchpad">Use the screen as a touchpad</string>
+    <string name="desktop_type_clipboard">Type the copied text</string>
+    <string name="desktop_send_clipboard">Copy the text to the desktop\'s clipboard</string>
+    <string name="desktop_fit">Fit the desktop to this screen</string>
+    <string name="desktop_show_all">Show the whole desktop</string>
+    <string name="desktop_gestures">Gestures</string>
+    <string name="desktop_touchpad_text">Move one finger to move the pointer.\n\nTap to click. Tap with two fingers for a right click, with three for the middle button.\n\nTouch and hold, then move, to drag.\n\nMove two fingers to scroll. Pinch to zoom. Move three fingers to move the picture.\n\nTap Win twice to press it alone.</string>
+    <string name="desktop_touch_text">Tap where you want to click. Touch and hold, or tap with two fingers, for a right click.\n\nMove one finger to drag.\n\nMove two fingers to scroll. Pinch to zoom. Move three fingers to move the picture.\n\nTap Win twice to press it alone.</string>
+    <string name="key_shift">Shift</string>
+    <string name="key_win">Win</string>
+    <string name="key_ctrl_alt_del">Ctrl+Alt+Del</string>
 </resources>

@@ -83,6 +83,8 @@ private fun OpenVault(ui: UiState, model: AppModel) {
         is Page.EditIdentity -> EditIdentity(page.identity, ui, model, back)
         is Page.EditSnippet -> EditSnippet(page.snippet, ui, model, back)
         is Page.EditForward -> EditForward(page.rule, ui, model, back)
+        is Page.EditDesktop -> EditDesktop(page.host, ui, model, back)
+        is Page.Desktop -> DesktopScreen(page.desktop, model)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
         Page.GenerateKey -> GenerateKey(ui, model, back)
         Page.ImportKey -> ImportKey(ui, model, back)
@@ -101,6 +103,7 @@ private fun OpenVault(ui: UiState, model: AppModel) {
     when (val question = ui.question) {
         is Question.HostKey -> HostKeyDialog(question)
         is Question.Login -> LoginDialog(question)
+        is Question.Unencrypted -> UnencryptedDialog(question)
         null -> if (ui.link != null) LinkDialog(model)
     }
 }

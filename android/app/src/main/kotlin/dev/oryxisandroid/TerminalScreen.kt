@@ -194,7 +194,7 @@ private fun KeyRow(tab: Tab, view: TerminalView, model: AppModel) {
 
 /** One key. It acts when released, or again and again while held. */
 @Composable
-private fun Cap(label: String, on: Boolean = false, repeats: Boolean = false, onPress: () -> Unit) {
+fun Cap(label: String, on: Boolean = false, repeats: Boolean = false, onPress: () -> Unit) {
     val press by rememberUpdatedState(onPress)
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
