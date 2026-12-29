@@ -100,6 +100,8 @@ val hostLibrary by tasks.registering(Exec::class) {
 
 tasks.withType<Test>().configureEach {
     dependsOn(hostLibrary)
+    // Or a changed engine would be reported with the last results.
+    inputs.file(workspace.resolve("target/debug/liboryxis_mobile.so"))
     // Android's object cleaner, as Robolectric runs it, reaches into the JDK.
     jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
     systemProperty("jna.library.path", workspace.resolve("target/debug").path)
