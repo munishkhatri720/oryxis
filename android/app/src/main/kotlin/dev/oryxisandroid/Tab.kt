@@ -14,7 +14,7 @@ import uniffi.oryxis_mobile.TerminalSession
 private val noModifiers = KeyModifiers(ctrl = false, alt = false, shift = false)
 
 /** One connection: from the tap on a host until its tab is closed. */
-class Tab(val host: Host, private val onCopied: (String) -> Unit) : SessionListener {
+class Tab(val host: Host, private val onRecognized: () -> Unit, private val onCopied: (String) -> Unit) : SessionListener {
     sealed interface Status {
         data object Connecting : Status
         data object Open : Status
@@ -59,6 +59,8 @@ class Tab(val host: Host, private val onCopied: (String) -> Unit) : SessionListe
     }
 
     override fun copied(text: String) = onCopied(text)
+
+    override fun recognized() = onRecognized()
 
     override fun closed() {
         state.value = Status.Ended(null)

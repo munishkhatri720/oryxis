@@ -37,10 +37,21 @@ fun parent(path: String) = path.trimEnd('/').substringBeforeLast('/').ifEmpty { 
 
 /** One file on its way. The bytes stop over in the app's private storage:
  *  a picked document is a stream, and the engine needs a file to resume. */
-class Transfer(val name: String, val remote: String, val upload: Boolean, val document: Uri, val near: File) {
+class Transfer(
+    val name: String,
+    val remote: String,
+    val upload: Boolean,
+    /** The document itself; for a folder's transfer, the folder it goes into. */
+    val document: Uri,
+    val near: File,
+    /** Set when [document] is a folder: what to put there, a file or a folder. */
+    val into: FileKind? = null,
+) {
     sealed interface Status {
         data object Waiting : Status
-        data class Running(val bytes: Long, val total: Long) : Status
+        data object Counting : Status
+        /** [files] of [count] are done, when it is a folder. */
+        data class Running(val bytes: Long, val total: Long, val files: Int = 0, val count: Int = 0) : Status
         data object Done : Status
         data class Failed(val error: String) : Status
 
@@ -51,6 +62,10 @@ class Transfer(val name: String, val remote: String, val upload: Boolean, val do
     val status = MutableStateFlow<Status>(Status.Waiting)
     var size = 0L
     lateinit var job: Job
+
+    /** What a folder's transfer finished, so a retry goes on from there. */
+    val finished = HashSet<String>()
+    val folders = HashMap<String, Uri>()
 }
 
 /** The files of one host, from the tap until they are closed. */
@@ -186,7 +201,8 @@ class Browser(
     fun rename(file: RemoteFile, name: String) =
         change { engine, path -> engine.rename(join(path, file.name), join(path, name)) }
 
-    fun delete(file: RemoteFile) = change { engine, path -> engine.delete(join(path, file.name), file.kind) }
+    fun delete(files: List<RemoteFile>) =
+        change { engine, path -> files.forEach { engine.delete(join(path, it.name), it.kind) } }
 
     fun setMode(file: RemoteFile, mode: UInt) = change { engine, path -> engine.setMode(join(path, file.name), mode) }
 
@@ -194,6 +210,12 @@ class Browser(
 
     fun download(file: RemoteFile, to: Uri) =
         add(Transfer(file.name, join(shown.value.path, file.name), false, to, scratch()).apply { size = file.size.toLong() })
+
+    /** Copy files and folders into the folder [tree], which the person picked. */
+    fun download(files: List<RemoteFile>, tree: Uri) {
+        val folder = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        for (file in files) add(Transfer(file.name, join(shown.value.path, file.name), false, folder, scratch(), file.kind))
+    }
 
     fun upload(documents: List<Uri>) {
         val directory = shown.value.path
@@ -233,7 +255,11 @@ class Browser(
         transfer.job = scope.launch {
             turn.withLock {
                 transfer.status.value = try {
-                    awake { withContext(Dispatchers.IO) { copy(transfer, replace) } }
+                    awake {
+                        withContext(Dispatchers.IO) {
+                            if (transfer.into == null) copy(transfer, replace) else copyInto(transfer)
+                        }
+                    }
                     transfer.near.delete()
                     Transfer.Status.Done
                 } catch (_: MobileException.FileExists) {
@@ -265,27 +291,119 @@ class Browser(
             if (!part.renameTo(near)) throw IOException(app.getString(R.string.file_not_read))
         }
         if (transfer.upload) transfer.size = near.length()
+        watched(transfer, { Transfer.Status.Running(it, transfer.size) }) { progress ->
+            if (transfer.upload) {
+                engine.upload(near.path, transfer.remote, replace, progress)
+            } else {
+                engine.download(transfer.remote, near.path, progress)
+            }
+        }
+        if (!transfer.upload) write(near, transfer.document)
+    }
+
+    private fun write(from: File, to: Uri) {
+        app.contentResolver.openOutputStream(to, "w")?.use { out -> from.inputStream().use { it.copyTo(out) } }
+            ?: throw IOException(app.getString(R.string.file_not_written))
+    }
+
+    /** Run [copy], and tell how far it is while it runs. */
+    private suspend fun watched(
+        transfer: Transfer,
+        status: (Long) -> Transfer.Status,
+        copy: suspend (Progress) -> Unit,
+    ) = coroutineScope {
         Progress().use { progress ->
             val watching = launch {
                 while (true) {
-                    transfer.status.value = Transfer.Status.Running(progress.bytes().toLong(), transfer.size)
+                    transfer.status.value = status(progress.bytes().toLong())
                     delay(PROGRESS_MILLIS)
                 }
             }
             try {
-                if (transfer.upload) {
-                    engine.upload(near.path, transfer.remote, replace, progress)
-                } else {
-                    engine.download(transfer.remote, near.path, progress)
-                }
+                copy(progress)
             } finally {
                 withContext(NonCancellable) { watching.cancelAndJoin() }
             }
         }
-        if (!transfer.upload) {
-            app.contentResolver.openOutputStream(transfer.document, "w")?.use { to ->
-                near.inputStream().use { it.copyTo(to) }
-            } ?: throw IOException(app.getString(R.string.file_not_written))
+    }
+
+    private class Found(val path: String, val directory: Boolean, val size: Long)
+
+    /** Everything under [path], a directory before what is in it. */
+    private suspend fun walk(engine: FileBrowser, path: String, kind: FileKind, size: Long, found: MutableList<Found>) {
+        // A link leads to a file, or is left out: one to a folder may go
+        // round in circles, and one to nothing has nothing to copy.
+        val real = if (kind == FileKind.LINK) {
+            try {
+                engine.kind(path).takeIf { it != FileKind.DIRECTORY }
+            } catch (e: MobileException) {
+                if (engine.isAlive()) null else throw e
+            }
+        } else {
+            kind
+        }
+        when (real) {
+            FileKind.FILE -> found += Found(path, false, size)
+            FileKind.DIRECTORY -> {
+                found += Found(path, true, 0)
+                for (file in engine.list(path)) walk(engine, join(path, file.name), file.kind, file.size.toLong(), found)
+            }
+            else -> Unit
+        }
+    }
+
+    /** Copy a file or a folder into the picked folder. A name that is there
+     *  already gets a number, by the system. */
+    private suspend fun copyInto(transfer: Transfer) {
+        val engine = files ?: throw MobileException.Connection(app.getString(R.string.connection_lost))
+        transfer.status.value = Transfer.Status.Counting
+        val found = ArrayList<Found>()
+        // What the person picked is followed, also as a link to a folder.
+        val kind = if (transfer.into == FileKind.LINK) engine.kind(transfer.remote) else transfer.into!!
+        walk(engine, transfer.remote, kind, transfer.size, found)
+        val total = found.sumOf { it.size }
+        val count = found.count { !it.directory }
+        var bytes = found.filter { it.path in transfer.finished }.sumOf { it.size }
+        for (file in found) {
+            val above = transfer.folders[parent(file.path)] ?: transfer.document
+            val name = file.path.substringAfterLast('/')
+            if (file.directory) {
+                if (file.path !in transfer.folders) {
+                    transfer.folders[file.path] = make(above, DocumentsContract.Document.MIME_TYPE_DIR, name)
+                }
+                continue
+            }
+            if (file.path in transfer.finished) continue
+            val done = transfer.finished.size
+            watched(transfer, { Transfer.Status.Running(bytes + it, total, done, count) }) { progress ->
+                engine.download(file.path, transfer.near.path, progress)
+            }
+            // Only now, so nothing half written is left there.
+            val document = make(above, "application/octet-stream", name)
+            try {
+                write(transfer.near, document)
+            } catch (e: IOException) {
+                remove(document)
+                throw e
+            }
+            transfer.near.delete()
+            transfer.finished += file.path
+            bytes += file.size
+        }
+    }
+
+    private fun make(folder: Uri, type: String, name: String): Uri = try {
+        DocumentsContract.createDocument(app.contentResolver, folder, type, name)
+    } catch (e: IllegalArgumentException) {
+        // How a folder that is gone meanwhile is reported.
+        throw IOException(e)
+    } ?: throw IOException(app.getString(R.string.file_not_written))
+
+    private fun remove(document: Uri) {
+        try {
+            DocumentsContract.deleteDocument(app.contentResolver, document)
+        } catch (_: Exception) {
+            // Not every place can delete.
         }
     }
 
@@ -301,13 +419,9 @@ class Browser(
                     ?.forEach { it.delete() }
                 if (transfer.upload) {
                     engine?.let { if (it.isAlive()) it.discardUpload(transfer.remote) }
-                } else {
+                } else if (transfer.into == null) {
                     // The picker made the file; without its bytes it is junk.
-                    try {
-                        DocumentsContract.deleteDocument(app.contentResolver, transfer.document)
-                    } catch (_: Exception) {
-                        // Not every place can delete, and it is empty.
-                    }
+                    remove(transfer.document)
                 }
             }
         }

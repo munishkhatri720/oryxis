@@ -22,7 +22,10 @@ pub trait SessionListener: Send + Sync {
     fn updated(&self);
     /// A program put a text on the clipboard.
     fn copied(&self, text: String);
-    /// The shell ended, or the connection was lost. The last call made.
+    /// The host's system was found out, so it has an icon now.
+    fn recognized(&self);
+    /// The shell ended, or the connection was lost. `recognized` alone may
+    /// still come after it.
     fn closed(&self);
 }
 
@@ -67,7 +70,7 @@ impl Screen {
 /// An open shell and its screen.
 #[derive(uniffi::Object)]
 pub struct TerminalSession {
-    session: SshSession,
+    session: Arc<SshSession>,
     screen: Arc<Screen>,
 }
 
@@ -196,7 +199,21 @@ pub(crate) async fn open(
     listener: Arc<dyn SessionListener>,
 ) -> Result<Arc<TerminalSession>, MobileError> {
     let (cols, rows) = clamp_size(cols, rows);
-    let (session, mut output) = dial(plan, vault, cols, rows, prompts).await?;
+    let (host, unknown) = (plan.conn.id, plan.conn.detected_os.is_none());
+    let (session, mut output) = dial(plan, Arc::clone(&vault), cols, rows, prompts).await?;
+    let session = Arc::new(session);
+    if unknown {
+        // Bounded, so it cannot hold a closed connection for long.
+        let (session, listener) = (Arc::clone(&session), Arc::clone(&listener));
+        tokio::spawn(async move {
+            let Some(os) = session.detect_os().await else { return };
+            let saved = vault.lock().unwrap_or_else(|p| p.into_inner()).set_detected_os(&host, Some(&os));
+            match saved {
+                Ok(()) => listener.recognized(),
+                Err(e) => tracing::warn!("could not note the host's system: {e}"),
+            }
+        });
+    }
     let screen = Arc::new(Screen {
         terminal: Mutex::new(Terminal::new(cols, rows)),
         announced: AtomicBool::new(false),

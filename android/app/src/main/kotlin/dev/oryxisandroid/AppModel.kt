@@ -239,9 +239,18 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun delete(host: Host) = edit { vault.deleteHost(host.id) }
 
-    fun generateKey(name: String, kind: KeyKind) = edit { vault.generateKey(name, kind) }
+    fun generateKey(name: String, kind: KeyKind, onMade: ((String) -> Unit)? = null) =
+        addKey(onMade) { vault.generateKey(name, kind) }
 
-    fun importKey(name: String, text: String, passphrase: String?) = edit { vault.importKey(name, text, passphrase) }
+    fun importKey(name: String, text: String, passphrase: String?, onMade: ((String) -> Unit)? = null) =
+        addKey(onMade) { vault.importKey(name, text, passphrase) }
+
+    private fun addKey(onMade: ((String) -> Unit)?, make: () -> String) = if (onMade == null) edit { make() } else work {
+        val id = make()
+        refresh()
+        vault.syncSoon()
+        withContext(Dispatchers.Main) { onMade(id) }
+    }
 
     fun delete(key: Key) = edit { vault.deleteKey(key.id) }
 
@@ -518,7 +527,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     }
 
     private fun dial(host: Host): Tab {
-        val tab = Tab(host) { text -> scope.launch { copy(text) } }
+        val tab = Tab(host, { changed(true) }) { text -> scope.launch { copy(text) } }
         tab.dial = scope.launch {
             try {
                 // The view asks for its real size once it is drawn.

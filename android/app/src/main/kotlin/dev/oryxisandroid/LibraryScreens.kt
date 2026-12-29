@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -97,8 +99,41 @@ private fun KeyDialog(key: Key, onClose: () -> Unit, onCopy: (String) -> Unit, o
     dismissButton = { TextButton(onClose) { Text(stringResource(R.string.close)) } },
 )
 
+/** The key a login uses, with the ways to get one. */
 @Composable
-fun GenerateKey(ui: UiState, model: AppModel, onBack: () -> Unit) {
+fun KeyChoice(key: String?, ui: UiState, model: AppModel, onAdd: (Page) -> Unit, onChoose: (String?) -> Unit) {
+    val chosen = ui.library.keys.find { it.id == key }
+    Choice(
+        stringResource(R.string.ssh_key),
+        chosen,
+        ui.library.keys.filter { it.hasPrivate },
+        { it.label },
+        stringResource(R.string.none),
+    ) { onChoose(it?.id) }
+    if (chosen == null) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton({ onAdd(Page.ImportKey) }) { Text(stringResource(R.string.import_key)) }
+            OutlinedButton({ onAdd(Page.GenerateKey) }) { Text(stringResource(R.string.generate_key)) }
+        }
+    } else {
+        Text(stringResource(R.string.public_key_hint), style = MaterialTheme.typography.bodySmall)
+        TextButton({ model.copy(chosen.publicKey) }) { Text(stringResource(R.string.copy_public_key)) }
+    }
+}
+
+/** Over a form, which keeps what was typed into it. */
+@Composable
+fun AddKey(how: Page, ui: UiState, model: AppModel, onClose: () -> Unit, onAdded: (String) -> Unit) {
+    val added = { id: String ->
+        onAdded(id)
+        onClose()
+    }
+    if (how == Page.ImportKey) ImportKey(ui, model, onClose, added) else GenerateKey(ui, model, onClose, added)
+}
+
+/** [onMade] gets the key's id; without it, the page closes. */
+@Composable
+fun GenerateKey(ui: UiState, model: AppModel, onBack: () -> Unit, onMade: ((String) -> Unit)? = null) {
     var name by remember { mutableStateOf("") }
     var kind by remember { mutableStateOf(KeyKind.ED25519) }
     val names = mapOf(
@@ -108,7 +143,7 @@ fun GenerateKey(ui: UiState, model: AppModel, onBack: () -> Unit) {
     )
     Form(
         R.string.generate_key, ui, onBack, stringResource(R.string.generate), name.isNotBlank(),
-        { model.generateKey(name, kind) },
+        { model.generateKey(name, kind, onMade) },
     ) {
         Field(stringResource(R.string.name), name) { name = it }
         Choice(stringResource(R.string.key), kind, names.keys.toList(), names::getValue) { if (it != null) kind = it }
@@ -116,7 +151,7 @@ fun GenerateKey(ui: UiState, model: AppModel, onBack: () -> Unit) {
 }
 
 @Composable
-fun ImportKey(ui: UiState, model: AppModel, onBack: () -> Unit) {
+fun ImportKey(ui: UiState, model: AppModel, onBack: () -> Unit, onMade: ((String) -> Unit)? = null) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
@@ -134,7 +169,7 @@ fun ImportKey(ui: UiState, model: AppModel, onBack: () -> Unit) {
     }
     Form(
         R.string.import_key, ui, onBack, stringResource(R.string.import_action), name.isNotBlank() && text.isNotBlank(),
-        { model.importKey(name, text, passphrase.ifEmpty { null }) },
+        { model.importKey(name, text, passphrase.ifEmpty { null }, onMade) },
     ) {
         Field(stringResource(R.string.name), name) { name = it }
         OutlinedButton({
@@ -181,6 +216,11 @@ fun EditIdentity(identity: Identity?, ui: UiState, model: AppModel, onBack: () -
     var password by remember { mutableStateOf("") }
     var hasPassword by remember { mutableStateOf(identity?.hasPassword == true) }
     var key by remember { mutableStateOf(identity?.keyId) }
+    var addingKey by remember { mutableStateOf<Page?>(null) }
+    if (addingKey != null) {
+        AddKey(addingKey!!, ui, model, { addingKey = null }) { key = it }
+        return
+    }
     Form(
         if (identity == null) R.string.new_identity else R.string.edit_identity,
         ui, onBack, stringResource(R.string.save), label.isNotBlank(),
@@ -196,13 +236,7 @@ fun EditIdentity(identity: Identity?, ui: UiState, model: AppModel, onBack: () -
             stringResource(if (hasPassword) R.string.saved_password else R.string.password), password, secret = true,
         ) { password = it }
         if (hasPassword) TextButton({ hasPassword = false }) { Text(stringResource(R.string.forget_password)) }
-        Choice(
-            stringResource(R.string.key),
-            ui.library.keys.find { it.id == key },
-            ui.library.keys.filter { it.hasPrivate },
-            { it.label },
-            stringResource(R.string.none),
-        ) { key = it?.id }
+        KeyChoice(key, ui, model, { addingKey = it }) { key = it }
         if (identity != null) DeleteButton(identity.label, !ui.busy) { model.delete(identity) }
     }
 }

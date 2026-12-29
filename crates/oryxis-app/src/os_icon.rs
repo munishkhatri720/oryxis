@@ -15,6 +15,9 @@
 //!     legacy ids with `si:` prefix). All routed through
 //!     `canonical_brand_id`.
 
+pub(crate) use oryxis_core::os_brand::canonical_brand_id;
+use oryxis_core::os_brand::infer_from_username;
+
 use iced::Widget as _;
 use std::borrow::Cow;
 
@@ -121,73 +124,13 @@ fn brand_handle(id: &str) -> Option<Handle> {
 /// Returns `None` for ids we know about but didn't pick a colour for
 /// (caller should use the supplied fallback colour in that case).
 fn brand_color(id: &str) -> Option<Color> {
-    Some(match id {
-        "ubuntu" => Color::from_rgb8(0xE9, 0x54, 0x20),
-        "debian" => Color::from_rgb8(0xA8, 0x1D, 0x33),
-        "archlinux" => Color::from_rgb8(0x17, 0x93, 0xD1),
-        "fedora" => Color::from_rgb8(0x51, 0xA2, 0xDA),
-        "centos" => Color::from_rgb8(0x26, 0x25, 0x77),
-        "redhat" => Color::from_rgb8(0xEE, 0x00, 0x00),
-        "alpinelinux" => Color::from_rgb8(0x0D, 0x59, 0x7F),
-        "rockylinux" => Color::from_rgb8(0x10, 0xB9, 0x81),
-        "almalinux" => Color::from_rgb8(0x00, 0x00, 0x00),
-        "opensuse" | "suse" => Color::from_rgb8(0x73, 0xBA, 0x25),
-        "freebsd" => Color::from_rgb8(0xAB, 0x2B, 0x28),
-        "openbsd" | "netbsd" => Color::from_rgb8(0xFA, 0xDA, 0x64),
-        "macos" => Color::from_rgb8(0x30, 0x30, 0x30),
-        "gentoo" => Color::from_rgb8(0x54, 0x48, 0x7A),
-        "manjaro" => Color::from_rgb8(0x35, 0xBF, 0xA4),
-        // Kali's brand grey-blue (#557C94) blends into dark sidebars,
-        // so we bump it to the documentation blue Termius uses.
-        "kalilinux" => Color::from_rgb8(0x19, 0x76, 0xD2),
-        "raspberrypi" => Color::from_rgb8(0xA2, 0x28, 0x46),
-        "nixos" => Color::from_rgb8(0x52, 0x77, 0xC3),
-        "deepin" => Color::from_rgb8(0x00, 0x7C, 0xFF),
-        "linuxmint" => Color::from_rgb8(0x86, 0xBE, 0x43),
-        "zorin" => Color::from_rgb8(0x15, 0xA6, 0xF0),
-        "popos" => Color::from_rgb8(0x48, 0xB9, 0xC7),
-        "elementary" => Color::from_rgb8(0x64, 0xBA, 0xFF),
-        "linux" => Color::from_rgb8(0xFC, 0xC6, 0x24),
-        "docker" => Color::from_rgb8(0x24, 0x96, 0xED),
-        "openwrt" => Color::from_rgb8(0x00, 0xB5, 0xE2),
-        "truenas" => Color::from_rgb8(0x0E, 0x4E, 0xA8),
-        "openmediavault" => Color::from_rgb8(0x5A, 0xAF, 0xC6),
-        "googlechrome" => Color::from_rgb8(0x44, 0x85, 0xF4),
-        "mxlinux" => Color::from_rgb8(0x00, 0x69, 0x97),
-        "endeavouros" => Color::from_rgb8(0x7F, 0x3F, 0xBF),
-        "proxmox" => Color::from_rgb8(0xE5, 0x70, 0x00),
-        "vmware" => Color::from_rgb8(0x60, 0x70, 0x78),
-        "unraid" => Color::from_rgb8(0xF1, 0x52, 0x2D),
-        "pfsense" => Color::from_rgb8(0x21, 0x2C, 0x53),
-        "opnsense" => Color::from_rgb8(0xD9, 0x42, 0x22),
-        "talos" => Color::from_rgb8(0x36, 0x46, 0x6A),
-        // Cloud / corporate
-        "aws" => Color::from_rgb8(0xFF, 0x99, 0x00),
-        // Amazon Linux mascot bird, same orange family as AWS but kept
-        // separate so the brand reads as the OS, not the cloud provider.
-        "amazonlinux" => Color::from_rgb8(0xF3, 0x99, 0x1D),
-        // ECS shares AWS orange so the chip reads "AWS family" but
-        // the glyph (the hexagonal-box logo) tells you which service.
-        "ecs" => Color::from_rgb8(0xFF, 0x99, 0x00),
-        "windows" => Color::from_rgb8(0x00, 0x78, 0xD4),
-        "oracle" => Color::from_rgb8(0xC7, 0x4A, 0x3D),
-        "kubernetes" => Color::from_rgb8(0x32, 0x6C, 0xE5),
-        // Sync services: the colour their mark is drawn in (Dropbox asks
-        // that its glyph is never recoloured).
-        "dropbox" => Color::from_rgb8(0x00, 0x61, 0xFE),
-        "git" => Color::from_rgb8(0xF0, 0x50, 0x32),
-        _ => return None,
-    })
+    oryxis_core::os_brand::brand_color(id).map(|(r, g, b)| Color::from_rgb8(r, g, b))
 }
 
 // ---------------------------------------------------------------------------
 // Alias resolution
 // ---------------------------------------------------------------------------
 
-/// Map any raw OS / brand id to a canonical brand slug present in
-/// `BRAND_ICONS`. Strips the legacy `si:` prefix that early storage
-/// formats carried over from the Simple-Icons era. Returns `None` when
-/// no brand entry matches; callers should fall back to the Tux glyph.
 /// Brand key for a cloud provider id ("aws" / "k8s" / "kubernetes"),
 /// falling back to the generic "cloud" glyph. The one mapping behind
 /// every provider badge (cards, both trees, the filter chip), so a new
@@ -198,97 +141,6 @@ pub(crate) fn provider_brand_key(provider: &str) -> &'static str {
         "k8s" | "kubernetes" => "kubernetes",
         _ => "cloud",
     }
-}
-
-pub(crate) fn canonical_brand_id(id: &str) -> Option<&'static str> {
-    let id = id.strip_prefix("si:").unwrap_or(id);
-    Some(match id {
-        // OS distros (canonical = filename)
-        "ubuntu" => "ubuntu",
-        "debian" => "debian",
-        "archlinux" | "arch" => "archlinux",
-        "fedora" => "fedora",
-        "centos" => "centos",
-        "redhat" | "rhel" => "redhat",
-        "alpinelinux" | "alpine" => "alpinelinux",
-        "rockylinux" | "rocky" => "rockylinux",
-        "almalinux" | "alma" => "almalinux",
-        "opensuse" | "opensuse-leap" | "opensuse-tumbleweed" => "opensuse",
-        "suse" | "sles" | "suselinuxenterprise" => "suse",
-        "freebsd" => "freebsd",
-        "openbsd" => "openbsd",
-        "netbsd" => "netbsd",
-        "macos" | "darwin" => "macos",
-        "gentoo" => "gentoo",
-        "manjaro" => "manjaro",
-        "kalilinux" | "kali" => "kalilinux",
-        "raspberrypi" | "raspbian" | "raspberry_pi_os" => "raspberrypi",
-        "nixos" => "nixos",
-        "deepin" => "deepin",
-        "linuxmint" | "mint" => "linuxmint",
-        "zorin" | "zorinos" => "zorin",
-        "popos" | "pop" | "pop_os" => "popos",
-        "elementary" | "elementaryos" => "elementary",
-        "linux" => "linux",
-        "docker" | "docker-desktop" => "docker",
-        "openwrt" => "openwrt",
-        "truenas" | "freenas" => "truenas",
-        "openmediavault" | "omv" => "openmediavault",
-        "googlechrome" | "chrome" | "chromeos" | "chromeosflex" => "googlechrome",
-        "mxlinux" => "mxlinux",
-        "endeavouros" => "endeavouros",
-        "proxmox" | "proxmoxve" | "pve" => "proxmox",
-        "vmware" | "esxi" | "vmwareesxi" | "vsphere" => "vmware",
-        "unraid" => "unraid",
-        "pfsense" => "pfsense",
-        "opnsense" => "opnsense",
-        "talos" | "talosos" => "talos",
-        // Amazon Linux distros land on the dedicated bird mascot. The
-        // generic `aws` smile-arrow is reserved for cases where the
-        // host is just *hosted on* AWS (EC2-bootstrapped images
-        // without a detected OS, or username-only hints like
-        // `ec2-user` before the silent OS probe runs).
-        "amzn" | "amazonlinux" | "amazonlinux2" | "amazonlinux2023" => "amazonlinux",
-        "aws" | "amazon" | "amazonec2" | "amazonwebservices"
-        | "ec2-user" | "ssm-user" => "aws",
-        "ecs" | "amazonecs" | "ecstask" | "ecstasks"
-        | "elasticcontainerservice" => "ecs",
-        "windows" | "windows10" | "windows11" | "powershell" | "pwsh"
-        | "cmd" | "command_prompt" | "microsoftwindows" => "windows",
-        "oracle" | "oraclelinux" | "ol" => "oracle",
-        "kubernetes" | "k8s" => "kubernetes",
-        _ => return None,
-    })
-}
-
-// ---------------------------------------------------------------------------
-// Username inference (Termius-style: ec2-user → AWS chip even before the
-// silent OS probe runs).
-// ---------------------------------------------------------------------------
-
-pub(crate) fn infer_from_username(username: &str) -> Option<&'static str> {
-    let u = username.trim().to_ascii_lowercase();
-    Some(match u.as_str() {
-        "ec2-user" | "ssm-user" => "aws",
-        "ubuntu" => "ubuntu",
-        "debian" => "debian",
-        "fedora" => "fedora",
-        "centos" => "centos",
-        "rocky" => "rockylinux",
-        "almalinux" | "alma" => "almalinux",
-        "alpine" => "alpinelinux",
-        "arch" => "archlinux",
-        "opensuse" | "suse" => "opensuse",
-        "freebsd" => "freebsd",
-        "openbsd" => "openbsd",
-        "netbsd" => "netbsd",
-        "kali" => "kalilinux",
-        "manjaro" => "manjaro",
-        "pi" => "raspberrypi",
-        "core" => "alpinelinux",
-        "bitnami" => "debian",
-        _ => return None,
-    })
 }
 
 /// Derive an OS hint from a Local Shell tab label so the tab chip can

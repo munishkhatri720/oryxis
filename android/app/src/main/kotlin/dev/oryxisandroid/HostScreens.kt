@@ -118,6 +118,7 @@ private fun HostRow(host: Host, model: AppModel) = ListItem(
     supportingContent = {
         Text(if (host.supported) address(host) else stringResource(R.string.unsupported))
     },
+    leadingContent = { HostIcon(host) },
     trailingContent = {
         // The editor knows SSH hosts only and would lose what it hides.
         if (host.supported) {
@@ -147,6 +148,11 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
     var identity by remember { mutableStateOf(host?.identityId) }
     var group by remember { mutableStateOf(host?.group.orEmpty()) }
     var jumps by remember { mutableStateOf(host?.jumpHosts.orEmpty()) }
+    var addingKey by remember { mutableStateOf<Page?>(null) }
+    if (addingKey != null) {
+        AddKey(addingKey!!, ui, model, { addingKey = null }) { key = it }
+        return
+    }
     val portNumber = port.toUShortOrNull()?.takeIf { it > 0u }
 
     Form(
@@ -198,15 +204,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
             } else {
                 Text(stringResource(R.string.ask_password), style = MaterialTheme.typography.bodySmall)
             }
-            if (library.keys.isNotEmpty() || key != null) {
-                Choice(
-                    stringResource(R.string.key),
-                    library.keys.find { it.id == key },
-                    library.keys.filter { it.hasPrivate },
-                    { it.label },
-                    stringResource(R.string.none),
-                ) { key = it?.id }
-            }
+            KeyChoice(key, ui, model, { addingKey = it }) { key = it }
         }
         Field(stringResource(R.string.group), group) { group = it }
         val suggested = library.groups.filter { it.contains(group, ignoreCase = true) && it != group }.take(4)

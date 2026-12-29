@@ -33,6 +33,6 @@ pub use sync::{is_pairing_link, PairingOffer, Peer, SyncListener, SyncSettings, 
 pub use terminal::{
     CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,
 };
-pub use vault::{Host, HostAuth, HostDraft, MobileVault};
+pub use vault::{Host, HostBrand, HostAuth, HostDraft, MobileVault};
 
 uniffi::setup_scaffolding!();

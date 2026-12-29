@@ -21,8 +21,8 @@ android {
         applicationId = "dev.oryxisandroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
@@ -83,13 +83,19 @@ val uniffiBindings by tasks.registering(Exec::class) {
     )
 }
 
+// The desktop's icons of systems. Each file names its licence, where it asks for that.
+val brandIcons by tasks.registering(Copy::class) {
+    from(workspace.resolve("resources/icons/brand"))
+    into(layout.buildDirectory.dir("rust/assets/brand"))
+}
+
 // The desktop's own terminal font, with its licence.
 val terminalFont by tasks.registering(Copy::class) {
     from(workspace.resolve("resources/fonts")) { include("SauceCodeProNerdFont-Regular.ttf", "OFL.txt") }
     into(layout.buildDirectory.dir("rust/assets"))
 }
 
-tasks.named("preBuild") { dependsOn(cargoBuild, uniffiBindings, terminalFont) }
+tasks.named("preBuild") { dependsOn(cargoBuild, uniffiBindings, terminalFont, brandIcons) }
 
 // The local tests run the real engine, built for this computer.
 val hostLibrary by tasks.registering(Exec::class) {

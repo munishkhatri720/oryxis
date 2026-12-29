@@ -452,6 +452,7 @@ fn app_for(provider: Provider, base: &str) -> App {
     App {
         provider,
         client_id: "test-app".into(),
+        client_secret: None,
         slug: Some("oryxis-test".into()),
         endpoints: Endpoints {
             authorize: format!("{base}/authorize"),

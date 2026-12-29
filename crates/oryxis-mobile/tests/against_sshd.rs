@@ -25,6 +25,7 @@ const PASSWORD: &str = "correct horse";
 struct View {
     updated: tokio::sync::Notify,
     closed: tokio::sync::Notify,
+    recognized: tokio::sync::Notify,
 }
 
 impl SessionListener for View {
@@ -33,6 +34,10 @@ impl SessionListener for View {
     }
 
     fn copied(&self, _: String) {}
+
+    fn recognized(&self) {
+        self.recognized.notify_one();
+    }
 
     fn closed(&self) {
         self.closed.notify_one();
@@ -127,6 +132,12 @@ async fn a_shell_draws_resizes_and_reports_its_end() {
     let view = Arc::new(View::default());
     let session =
         vault.connect(host, 100, 30, Answer::new(HostKeyDecision::Once), view.clone()).await.unwrap();
+    assert!(vault.hosts().unwrap()[0].brand.is_none());
+    // The system the tests run on, whichever it is.
+    tokio::time::timeout(Duration::from_secs(20), view.recognized.notified()).await.expect("the system");
+    let brand = vault.hosts().unwrap().remove(0).brand.unwrap();
+    let icons = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resources/icons/brand");
+    assert!(icons.join(brand.icon + ".svg").exists());
     let plain = KeyModifiers::default();
     session.resize(120, 40);
     // The sum proves the shell ran it: the echo of the input lacks it.

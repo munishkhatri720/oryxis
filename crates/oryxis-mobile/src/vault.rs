@@ -2,6 +2,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use oryxis_core::models::connection::{AuthMethod, Connection, ConnectionProtocol};
 use oryxis_core::models::Group;
+use oryxis_core::os_brand;
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
@@ -38,8 +39,32 @@ pub struct Host {
     pub group: Option<String>,
     /// The hosts it is reached through, first hop first.
     pub jump_hosts: Vec<String>,
+    /// Its system, or the icon picked for it on a desktop.
+    pub brand: Option<HostBrand>,
     /// Whether this device can open it (SSH only, for now).
     pub supported: bool,
+}
+
+/// What a host is drawn with.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HostBrand {
+    /// The name of a file in `resources/icons/brand/`.
+    pub icon: String,
+    /// `0xRRGGBB`, behind the icon.
+    pub color: u32,
+}
+
+/// The desktop's order: the picked icon, the detected system, a hint in the
+/// username. The desktop's icons that are no brand have no picture here.
+fn brand_of(conn: &Connection) -> Option<HostBrand> {
+    let picked = conn.custom_icon.as_deref().and_then(os_brand::canonical_brand_id);
+    let detected = || conn.detected_os.as_deref().map(|os| os_brand::canonical_brand_id(os).unwrap_or("linux"));
+    let hinted = || conn.username.as_deref().and_then(os_brand::infer_from_username);
+    let icon = picked.or_else(detected).or_else(hinted)?;
+    let own = conn.custom_color.as_deref().map(|c| c.trim().trim_start_matches('#'));
+    let own = own.filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok());
+    let color = own.or_else(|| os_brand::brand_color(icon).map(|(r, g, b)| u32::from_be_bytes([0, r, g, b])))?;
+    Some(HostBrand { icon: icon.to_owned(), color })
 }
 
 /// What the host editor saves. On an existing host the fields the editor
@@ -146,6 +171,7 @@ impl MobileVault {
             .list_connections()?
             .into_iter()
             .map(|c| Host {
+                brand: brand_of(&c),
                 id: c.id.to_string(),
                 has_password: with_password.contains(&c.id),
                 supported: c.protocol == ConnectionProtocol::Ssh,
@@ -190,6 +216,10 @@ impl MobileVault {
             None => Connection::new(label, hostname),
         };
         conn.label = label.to_owned();
+        if conn.hostname != hostname {
+            // Another machine, for all we know.
+            conn.detected_os = None;
+        }
         conn.hostname = hostname.to_owned();
         conn.port = draft.port;
         conn.username = draft.username.map(|u| u.trim().to_owned()).filter(|u| !u.is_empty());

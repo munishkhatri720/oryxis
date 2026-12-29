@@ -82,7 +82,7 @@ fn app() -> App {
         endpoints.api = played.clone();
         endpoints.content = played;
     }
-    App { provider: Provider::GitHub, client_id: String::new(), slug: None, endpoints }
+    App { provider: Provider::GitHub, client_id: String::new(), client_secret: None, slug: None, endpoints }
 }
 
 /// A token does not renew, so nothing is ever saved back.

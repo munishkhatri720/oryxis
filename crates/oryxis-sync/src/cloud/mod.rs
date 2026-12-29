@@ -256,6 +256,9 @@ impl Endpoints {
 pub struct App {
     pub provider: Provider,
     pub client_id: String,
+    /// What Google hands out beside the id and wants with every token
+    /// request, though an installed app cannot keep it (RFC 8252 8.5).
+    pub client_secret: Option<String>,
     /// GitHub's app slug, for the installation page.
     pub slug: Option<String>,
     pub endpoints: Endpoints,
@@ -277,7 +280,7 @@ impl App {
             Provider::GitHub => Some(slug.map(str::trim).filter(|s| !s.is_empty())?.to_owned()),
             _ => None,
         };
-        Some(Self { provider, client_id: client_id.to_owned(), slug, endpoints: Endpoints::of(provider) })
+        Some(Self { provider, client_id: client_id.to_owned(), client_secret: None, slug, endpoints: Endpoints::of(provider) })
     }
 }
 
@@ -476,7 +479,8 @@ impl Auth<'_> {
             return Ok(token);
         }
         let refresh = refresh.ok_or(CloudError::SignInAgain)?;
-        let extra = refresh_extra(self.app.provider);
+        let mut extra = refresh_extra(self.app.provider);
+        extra.extend(self.app.client_secret.as_deref().map(|secret| ("client_secret", secret)));
         let renewed = oryxis_oauth::token::refresh(&self.app.endpoints.token, &self.app.client_id, &refresh, &extra).await?;
         let rotated = renewed.refresh_token.as_ref().is_some_and(|new| new.as_str() != refresh.as_str());
         let access = renewed.access_token.clone();
