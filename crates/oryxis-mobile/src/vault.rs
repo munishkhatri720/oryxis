@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use oryxis_core::models::connection::{AuthMethod, Connection, ConnectionProtocol};
+use oryxis_core::models::Group;
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
@@ -30,6 +31,12 @@ pub struct Host {
     pub username: Option<String>,
     pub auth: HostAuth,
     pub has_password: bool,
+    pub key_id: Option<String>,
+    pub identity_id: Option<String>,
+    /// The group's full path, `Work / Web`.
+    pub group: Option<String>,
+    /// The hosts it is reached through, first hop first.
+    pub jump_hosts: Vec<String>,
     /// Whether this device can open it (SSH only, for now).
     pub supported: bool,
 }
@@ -47,6 +54,12 @@ pub struct HostDraft {
     pub auth: HostAuth,
     /// `None` keeps the stored password, an empty text removes it.
     pub password: Option<String>,
+    pub key_id: Option<String>,
+    /// Logs in as this identity; its password and key win over the host's.
+    pub identity_id: Option<String>,
+    /// A group's name or path; one that does not exist is created.
+    pub group: Option<String>,
+    pub jump_hosts: Vec<String>,
 }
 
 /// One vault file. Safe to call from any thread; the calls that touch the
@@ -61,7 +74,7 @@ impl MobileVault {
         self.store.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn unlocked(&self) -> Result<MutexGuard<'_, VaultStore>, MobileError> {
+    pub(crate) fn unlocked(&self) -> Result<MutexGuard<'_, VaultStore>, MobileError> {
         let store = self.store();
         if store.is_locked() { Err(MobileError::Locked) } else { Ok(store) }
     }
@@ -114,6 +127,7 @@ impl MobileVault {
     pub fn hosts(&self) -> Result<Vec<Host>, MobileError> {
         let store = self.unlocked()?;
         let with_password = store.list_connection_ids_with_password()?;
+        let groups = store.list_groups()?;
         let mut hosts: Vec<Host> = store
             .list_connections()?
             .into_iter()
@@ -122,6 +136,10 @@ impl MobileVault {
                 has_password: with_password.contains(&c.id),
                 supported: c.protocol == ConnectionProtocol::Ssh,
                 auth: auth_of(&c.auth_method),
+                key_id: c.key_id.map(|id| id.to_string()),
+                identity_id: c.identity_id.map(|id| id.to_string()),
+                group: c.group_id.map(|id| Group::path_of(&groups, id)).filter(|p| !p.is_empty()),
+                jump_hosts: c.jump_chain.iter().map(Uuid::to_string).collect(),
                 label: c.label,
                 hostname: c.hostname,
                 port: c.port,
@@ -168,6 +186,16 @@ impl MobileVault {
             HostAuth::AskPassword => conn.auth_method = AuthMethod::PasswordPrompt,
             HostAuth::Other => {}
         }
+        conn.key_id = parse_optional(draft.key_id.as_deref())?;
+        conn.identity_id = parse_optional(draft.identity_id.as_deref())?;
+        conn.jump_chain = draft.jump_hosts.iter().map(|id| parse_id(id)).collect::<Result<_, _>>()?;
+        if conn.jump_chain.contains(&conn.id) {
+            return Err(MobileError::Invalid("A host cannot be reached through itself".into()));
+        }
+        conn.group_id = group_id(&store, draft.group.as_deref())?;
+        // The sync keeps the newest edit by this stamp, and the store
+        // writes it as given.
+        conn.updated_at = chrono::Utc::now();
         let password = draft.password.map(secret);
         store.save_connection(&conn, password.as_ref().map(|p| p.as_str()))?;
         Ok(conn.id.to_string())
@@ -189,7 +217,15 @@ impl MobileVault {
         prompts: Arc<dyn ConnectPrompts>,
         listener: Arc<dyn SessionListener>,
     ) -> Result<Arc<TerminalSession>, MobileError> {
-        let plan = dial::plan(&*self.unlocked()?, parse_id(&host_id)?)?;
+        let plan = {
+            let store = self.unlocked()?;
+            let id = parse_id(&host_id)?;
+            let plan = dial::plan(&store, id)?;
+            if let Err(e) = store.mark_connection_used(&id, chrono::Utc::now()) {
+                tracing::warn!("could not note the host as used: {e}");
+            }
+            plan
+        };
         session::open(plan, Arc::clone(&self.store), cols, rows, prompts, listener).await
     }
 
@@ -205,8 +241,23 @@ impl MobileVault {
     }
 }
 
-fn parse_id(id: &str) -> Result<Uuid, MobileError> {
+pub(crate) fn parse_id(id: &str) -> Result<Uuid, MobileError> {
     Uuid::parse_str(id).map_err(|_| MobileError::Invalid(format!("{id:?} is not an id")))
+}
+
+pub(crate) fn parse_optional(id: Option<&str>) -> Result<Option<Uuid>, MobileError> {
+    id.map(parse_id).transpose()
+}
+
+fn group_id(store: &VaultStore, path: Option<&str>) -> Result<Option<Uuid>, MobileError> {
+    let Some(path) = path.map(str::trim).filter(|p| !p.is_empty()) else { return Ok(None) };
+    let mut groups = store.list_groups()?;
+    let mut created = Vec::new();
+    let id = Group::resolve_or_create_path(&mut groups, path, &mut created);
+    for group in &created {
+        store.save_group(group)?;
+    }
+    Ok(id)
 }
 
 fn auth_of(method: &AuthMethod) -> HostAuth {

@@ -7,13 +7,19 @@
 
 mod dial;
 mod error;
+mod library;
 mod prompts;
 mod session;
+mod terminal;
 mod vault;
 
 pub use error::MobileError;
+pub use library::{Identity, IdentityDraft, Key, KeyKind, KnownServer, Snippet, SnippetDraft};
 pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt};
 pub use session::{CommandResult, SessionListener, TerminalSession};
+pub use terminal::{
+    CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,
+};
 pub use vault::{Host, HostAuth, HostDraft, MobileVault};
 
 uniffi::setup_scaffolding!();

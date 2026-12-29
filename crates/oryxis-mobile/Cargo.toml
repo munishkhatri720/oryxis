@@ -25,6 +25,8 @@ oryxis-vault = { workspace = true }
 oryxis-ssh = { workspace = true }
 uniffi = { version = "0.33", features = ["tokio"] }
 async-trait = "0.1"
+alacritty_terminal = { workspace = true }
+chrono = { workspace = true }
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

@@ -14,6 +14,10 @@ pub enum MobileError {
     EmptyPassword,
     #[error("A vault already exists here")]
     AlreadyExists,
+    #[error("This key has a passphrase")]
+    KeyNeedsPassphrase,
+    #[error("Wrong key passphrase")]
+    WrongKeyPassphrase,
     #[error("Not found: {0}")]
     NotFound(String),
     #[error("{0}")]
@@ -29,6 +33,8 @@ impl From<VaultError> for MobileError {
         match e {
             VaultError::Locked => Self::Locked,
             VaultError::InvalidPassword => Self::WrongPassword,
+            VaultError::KeyNeedsPassphrase => Self::KeyNeedsPassphrase,
+            VaultError::WrongKeyPassphrase => Self::WrongKeyPassphrase,
             VaultError::NotFound(what) => Self::NotFound(what),
             other => Self::Vault(other.to_string()),
         }

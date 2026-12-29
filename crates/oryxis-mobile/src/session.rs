@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use oryxis_ssh::SshSession;
@@ -6,6 +7,7 @@ use oryxis_vault::VaultStore;
 use tokio::sync::mpsc;
 
 use crate::dial::DialPlan;
+use crate::terminal::{clamp_size, KeyModifiers, Requests, ScreenFrame, Terminal, TerminalKey};
 use crate::{prompts, ConnectPrompts, MobileError};
 
 /// CHOSEN: long enough for a slow command, short enough that a wedged
@@ -15,7 +17,11 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 /// Implemented by the app. Called from a background thread.
 #[uniffi::export(with_foreign)]
 pub trait SessionListener: Send + Sync {
-    fn output(&self, data: Vec<u8>);
+    /// The screen changed: read it with `frame`. Not called again until
+    /// it was, so a flood of output costs one redraw at a time.
+    fn updated(&self);
+    /// A program put a text on the clipboard.
+    fn copied(&self, text: String);
     /// The shell ended, or the connection was lost. The last call made.
     fn closed(&self);
 }
@@ -27,20 +33,122 @@ pub struct CommandResult {
     pub stderr: String,
 }
 
-/// An open shell.
+/// The screen and whether the view was told that it changed.
+struct Screen {
+    terminal: Mutex<Terminal>,
+    announced: AtomicBool,
+    listener: Arc<dyn SessionListener>,
+}
+
+impl Screen {
+    fn terminal(&self) -> MutexGuard<'_, Terminal> {
+        self.terminal.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    fn announce(&self) {
+        if !self.announced.swap(true, Ordering::AcqRel) {
+            self.listener.updated();
+        }
+    }
+
+    /// Act on what the emulator asked for, once its lock is released: the
+    /// listener may call back into the session.
+    fn answer(&self, requests: Requests, server: &mpsc::UnboundedSender<Vec<u8>>) {
+        if !requests.replies.is_empty() {
+            let _ = server.send(requests.replies);
+        }
+        if let Some(text) = requests.clipboard {
+            self.listener.copied(text);
+        }
+        self.announce();
+    }
+}
+
+/// An open shell and its screen.
 #[derive(uniffi::Object)]
 pub struct TerminalSession {
     session: SshSession,
+    screen: Arc<Screen>,
+}
+
+impl TerminalSession {
+    /// Send what the emulator made of an input, and show its effect.
+    fn input(&self, act: impl FnOnce(&mut Terminal) -> Vec<u8>) {
+        let bytes = act(&mut self.screen.terminal());
+        if !bytes.is_empty() {
+            // Fails only when the shell is gone, which `closed` reports.
+            let _ = self.session.write(&bytes);
+        }
+        self.screen.announce();
+    }
 }
 
 #[uniffi::export]
 impl TerminalSession {
-    pub fn write(&self, data: Vec<u8>) -> Result<(), MobileError> {
-        Ok(self.session.write(&data)?)
+    pub fn frame(&self) -> ScreenFrame {
+        // Before the read: a change during it is announced again.
+        self.screen.announced.store(false, Ordering::Release);
+        self.screen.terminal().frame()
+    }
+
+    pub fn key(&self, key: TerminalKey, modifiers: KeyModifiers) {
+        self.input(|t| t.key(key, modifiers));
+    }
+
+    pub fn text(&self, text: String, modifiers: KeyModifiers) {
+        self.input(|t| t.text(&text, modifiers));
+    }
+
+    pub fn paste(&self, text: String) {
+        self.input(|t| t.paste(&text));
+    }
+
+    /// Scroll by `lines` over a cell, back in time when positive.
+    pub fn scroll(&self, lines: i32, col: u16, row: u16) {
+        self.input(|t| t.scroll(lines, col, row));
+    }
+
+    pub fn tap(&self, col: u16, row: u16) {
+        self.input(|t| t.tap(col, row));
+    }
+
+    pub fn select_word(&self, col: u16, row: u16) {
+        self.input(|t| {
+            t.select_word(col, row);
+            Vec::new()
+        });
+    }
+
+    pub fn extend_selection(&self, col: u16, row: u16) {
+        self.input(|t| {
+            t.extend_selection(col, row);
+            Vec::new()
+        });
+    }
+
+    pub fn select_all(&self) {
+        self.input(|t| {
+            t.select_all();
+            Vec::new()
+        });
+    }
+
+    pub fn clear_selection(&self) {
+        self.input(|t| {
+            t.clear_selection();
+            Vec::new()
+        });
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        self.screen.terminal().selected_text()
     }
 
     pub fn resize(&self, cols: u16, rows: u16) {
+        let (cols, rows) = clamp_size(cols, rows);
+        self.screen.terminal().resize(cols, rows);
         self.session.resize(cols, rows);
+        self.screen.announce();
     }
 
     pub fn is_alive(&self) -> bool {
@@ -87,14 +195,32 @@ pub(crate) async fn open(
     prompts: Arc<dyn ConnectPrompts>,
     listener: Arc<dyn SessionListener>,
 ) -> Result<Arc<TerminalSession>, MobileError> {
+    let (cols, rows) = clamp_size(cols, rows);
     let (session, mut output) = dial(plan, vault, cols, rows, prompts).await?;
-    tokio::spawn(async move {
-        while let Some(data) = output.recv().await {
-            listener.output(data);
-        }
-        listener.closed();
+    let screen = Arc::new(Screen {
+        terminal: Mutex::new(Terminal::new(cols, rows)),
+        announced: AtomicBool::new(false),
+        listener,
     });
-    Ok(Arc::new(TerminalSession { session }))
+    let server = session.write_sender();
+    let shown = Arc::clone(&screen);
+    tokio::spawn(async move {
+        loop {
+            let deadline = shown.terminal().update_deadline();
+            let read = match deadline {
+                Some(at) => tokio::time::timeout_at(at.into(), output.recv()).await,
+                None => Ok(output.recv().await),
+            };
+            let requests = match read {
+                Ok(Some(data)) => shown.terminal().feed(&data),
+                Ok(None) => break,
+                Err(_) => shown.terminal().end_update(),
+            };
+            shown.answer(requests, &server);
+        }
+        shown.listener.closed();
+    });
+    Ok(Arc::new(TerminalSession { session, screen }))
 }
 
 pub(crate) async fn run(

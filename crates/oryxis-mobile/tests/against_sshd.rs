@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use oryxis_core::models::connection::{AuthMethod, Connection};
 use oryxis_mobile::{
-    ConnectPrompts, HostAuth, HostDraft, HostKeyDecision, HostKeyPrompt, LoginPrompt, MobileError,
-    MobileVault, SessionListener,
+    ConnectPrompts, HostAuth, HostDraft, HostKeyDecision, HostKeyPrompt, IdentityDraft, KeyKind, KeyModifiers,
+    LoginPrompt, MobileError, MobileVault, ScreenFrame, SessionListener, SnippetDraft, TerminalKey, TerminalSession,
 };
 use oryxis_vault::VaultStore;
 
@@ -82,6 +82,22 @@ impl Server {
     }
 }
 
+fn host(hostname: &str, port: u16) -> HostDraft {
+    HostDraft {
+        id: None,
+        label: " ".into(),
+        hostname: hostname.into(),
+        port,
+        username: None,
+        auth: HostAuth::Auto,
+        password: None,
+        key_id: None,
+        identity_id: None,
+        group: None,
+        jump_hosts: Vec::new(),
+    }
+}
+
 struct Answer {
     host_key: HostKeyDecision,
     asked: Mutex<Vec<HostKeyPrompt>>,
@@ -109,18 +125,44 @@ impl ConnectPrompts for Answer {
     }
 }
 
-struct Screen {
-    text: Mutex<Vec<u8>>,
+#[derive(Default)]
+struct View {
+    updated: tokio::sync::Notify,
     closed: tokio::sync::Notify,
 }
 
-impl SessionListener for Screen {
-    fn output(&self, data: Vec<u8>) {
-        self.text.lock().unwrap().extend(data);
+impl SessionListener for View {
+    fn updated(&self) {
+        self.updated.notify_one();
     }
+
+    fn copied(&self, _: String) {}
 
     fn closed(&self) {
         self.closed.notify_one();
+    }
+}
+
+fn text_of(frame: &ScreenFrame) -> String {
+    frame
+        .cells
+        .chunks(12)
+        .map(|c| char::from_u32(u32::from_le_bytes(c[..4].try_into().unwrap()) & 0x1f_ffff).unwrap())
+        .collect::<Vec<_>>()
+        .chunks(frame.cols.into())
+        .map(|row| row.iter().collect::<String>().trim_end().to_owned() + "\n")
+        .collect()
+}
+
+/// Read the screen as the app does, whenever told, until `text` is there.
+async fn wait_for(session: &TerminalSession, view: &View, text: &str) {
+    let seen = async {
+        while !text_of(&session.frame()).contains(text) {
+            view.updated.notified().await;
+        }
+    };
+    if tokio::time::timeout(Duration::from_secs(20), seen).await.is_err() {
+        panic!("{text:?} never showed:\n{}", text_of(&session.frame()));
     }
 }
 
@@ -179,24 +221,74 @@ async fn a_desktop_vault_opens_and_runs_a_command() {
 }
 
 #[tokio::test]
-async fn a_shell_echoes_and_reports_its_end() {
+async fn a_shell_draws_resizes_and_reports_its_end() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("vault.db");
     let (_server, host) = desktop_vault(&path);
     let vault = MobileVault::open(path.display().to_string()).unwrap();
     vault.unlock(PASSWORD.into()).unwrap();
 
-    let screen = Arc::new(Screen { text: Mutex::default(), closed: tokio::sync::Notify::new() });
-    let session = vault
-        .connect(host, 100, 30, Answer::new(HostKeyDecision::Once), screen.clone())
-        .await
-        .unwrap();
+    let view = Arc::new(View::default());
+    let session =
+        vault.connect(host, 100, 30, Answer::new(HostKeyDecision::Once), view.clone()).await.unwrap();
+    let plain = KeyModifiers::default();
     session.resize(120, 40);
     // The sum proves the shell ran it: the echo of the input lacks it.
-    session.write(b"stty size; echo sum-$((40+2)); exit\n".to_vec()).unwrap();
-    tokio::time::timeout(Duration::from_secs(20), screen.closed.notified()).await.expect("the shell's end");
-    let text = String::from_utf8_lossy(&screen.text.lock().unwrap()).into_owned();
-    assert!(text.contains("40 120") && text.contains("sum-42"), "{text}");
+    session.text("stty size; echo sum-$((40+2))".into(), plain);
+    session.key(TerminalKey::Enter, plain);
+    wait_for(&session, &view, "40 120\nsum-42").await;
+
+    // Ctrl-C reaches the program, and a full screen one draws.
+    session.text("sleep 100; echo not-reached\n".into(), plain);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    session.text("c".into(), KeyModifiers { ctrl: true, ..plain });
+    session.text("echo back-$((1+1))\n".into(), plain);
+    wait_for(&session, &view, "\nback-2").await;
+
+    session.text("exit\n".into(), plain);
+    tokio::time::timeout(Duration::from_secs(20), view.closed.notified()).await.expect("the shell's end");
+    assert!(!session.is_alive());
+}
+
+#[tokio::test]
+async fn a_host_is_reached_through_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.db");
+    let (_server, bastion) = desktop_vault(&path);
+    let vault = MobileVault::open(path.display().to_string()).unwrap();
+    vault.unlock(PASSWORD.into()).unwrap();
+    let near = vault.hosts().unwrap().remove(0);
+
+    // An identity holds the login; the host names neither user nor key.
+    let key = vault.keys().unwrap().remove(0);
+    let identity = vault
+        .save_identity(IdentityDraft {
+            id: None,
+            label: "me".into(),
+            username: near.username.clone(),
+            password: None,
+            key_id: Some(key.id),
+        })
+        .unwrap();
+    let draft = HostDraft {
+        label: "inner".into(),
+        identity_id: Some(identity),
+        group: Some("Work / Web".into()),
+        jump_hosts: vec![bastion],
+        ..host("127.0.0.1", near.port)
+    };
+    let inner = vault.save_host(draft.clone()).unwrap();
+    let ran = vault
+        .run_command(inner.clone(), "echo $SSH_CONNECTION".into(), Answer::new(HostKeyDecision::Trust))
+        .await
+        .unwrap();
+    assert!(ran.stdout.starts_with("127.0.0.1"), "{ran:?}");
+
+    let hosts = vault.hosts().unwrap();
+    assert_eq!(hosts[0].group.as_deref(), Some("Work / Web"));
+    assert_eq!(vault.groups().unwrap(), ["Work", "Work / Web"]);
+    let to_itself = HostDraft { id: Some(inner.clone()), jump_hosts: vec![inner], ..draft };
+    assert!(matches!(vault.save_host(to_itself), Err(MobileError::Invalid(_))));
 }
 
 #[test]
@@ -208,13 +300,10 @@ fn a_vault_made_on_the_phone_opens_on_the_desktop() {
     vault.create(PASSWORD.into()).unwrap();
     assert!(matches!(vault.create("other".into()), Err(MobileError::AlreadyExists)));
     let draft = HostDraft {
-        id: None,
-        label: " ".into(),
-        hostname: "example.org".into(),
-        port: 2222,
         username: Some("me".into()),
         auth: HostAuth::Password,
         password: Some("hunter2".into()),
+        ..host("example.org", 2222)
     };
     let id = vault.save_host(draft.clone()).unwrap();
     // An edit that does not touch the password keeps it.
@@ -222,10 +311,47 @@ fn a_vault_made_on_the_phone_opens_on_the_desktop() {
 
     let mut store = VaultStore::open(&path).unwrap();
     store.unlock(PASSWORD).unwrap();
+    let edited = store.list_connections().unwrap().remove(0);
+    assert!(edited.updated_at > edited.created_at, "an edit the sync cannot see");
     let saved = store.list_connections().unwrap().remove(0);
     assert_eq!((saved.label.as_str(), saved.port), ("Example", 2222));
     assert_eq!(store.get_connection_password(&saved.id).unwrap().as_deref(), Some("hunter2"));
 
     vault.lock();
     assert!(matches!(vault.delete_host(id), Err(MobileError::Locked)));
+}
+
+#[test]
+fn keys_and_snippets_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = MobileVault::open(dir.path().join("vault.db").display().to_string()).unwrap();
+    vault.create(PASSWORD.into()).unwrap();
+
+    let id = vault.generate_key("phone".into(), KeyKind::Ed25519).unwrap();
+    let key = vault.keys().unwrap().remove(0);
+    assert_eq!((key.id.as_str(), key.has_private), (id.as_str(), true));
+    assert!(key.public_key.starts_with("ssh-ed25519 "));
+
+    // A key OpenSSH made, with a passphrase.
+    let file = dir.path().join("id");
+    let made = Command::new("ssh-keygen").args(["-q", "-t", "ed25519", "-N", "pass", "-f"]).arg(&file).status();
+    assert!(made.unwrap().success());
+    let pem = std::fs::read_to_string(&file).unwrap();
+    let import = |pass: Option<&str>| vault.import_key("file".into(), pem.clone(), pass.map(Into::into));
+    assert!(matches!(import(None), Err(MobileError::KeyNeedsPassphrase)));
+    assert!(matches!(import(Some("no")), Err(MobileError::WrongKeyPassphrase)));
+    let imported = import(Some("pass")).unwrap();
+    let public = std::fs::read_to_string(file.with_extension("pub")).unwrap();
+    let key = vault.keys().unwrap().into_iter().find(|k| k.id == imported).unwrap();
+    assert_eq!(key.public_key.split(' ').nth(1), public.split(' ').nth(1));
+    vault.delete_key(imported).unwrap();
+    assert_eq!(vault.keys().unwrap().len(), 1);
+
+    let draft = SnippetDraft { id: None, label: "Disk".into(), command: "df -h".into() };
+    let id = vault.save_snippet(draft.clone()).unwrap();
+    vault.save_snippet(SnippetDraft { id: Some(id.clone()), command: "df -hT".into(), ..draft }).unwrap();
+    let snippets = vault.snippets().unwrap();
+    assert_eq!((snippets.len(), snippets[0].command.as_str(), snippets[0].simple), (1, "df -hT", true));
+    vault.delete_snippet(id).unwrap();
+    assert!(vault.snippets().unwrap().is_empty());
 }
