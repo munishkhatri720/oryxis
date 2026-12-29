@@ -107,9 +107,10 @@ private fun SessionRow(host: Host, status: Tab.Status, icon: Int, onOpen: () -> 
 )
 
 private fun address(host: Host) = buildString {
+    protocolLabel(host)?.let { append(it).append(" · ") }
     host.username?.let { append(it).append('@') }
     append(host.hostname)
-    if (host.port.toInt() != 22) append(':').append(host.port.toInt())
+    if (host.port.toInt() != usualPort(host.protocol, host.telnet)) append(':').append(host.port.toInt())
 }
 
 @Composable
@@ -120,11 +121,13 @@ private fun HostRow(host: Host, model: AppModel) = ListItem(
     },
     leadingContent = { HostIcon(host) },
     trailingContent = {
-        // The editor knows SSH hosts only and would lose what it hides.
+        // The editor knows nothing of the others.
         if (host.supported) {
             Row {
-                IconButton({ model.browse(host) }) {
-                    Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files))
+                if (host.protocol.overSsh) {
+                    IconButton({ model.browse(host) }) {
+                        Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files))
+                    }
                 }
                 IconButton({ model.show(Page.EditHost(host)) }) {
                     Icon(Icons.Filled.Edit, stringResource(R.string.edit))
@@ -141,6 +144,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
     var label by remember { mutableStateOf(host?.label.orEmpty()) }
     var address by remember { mutableStateOf(host?.hostname.orEmpty()) }
     var port by remember { mutableStateOf((host?.port ?: 22u).toString()) }
+    var protocol by remember { mutableStateOf(ProtocolChoice(host)) }
     var username by remember { mutableStateOf(host?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var hasPassword by remember { mutableStateOf(host?.hasPassword == true) }
@@ -178,10 +182,14 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
                     identityId = identity,
                     group = group,
                     jumpHosts = jumps,
+                    protocol = protocol.protocol,
+                    mosh = protocol.mosh,
+                    telnet = protocol.telnet,
                 ),
             )
         },
     ) {
+        ProtocolOptions(protocol, port, { port = it }) { protocol = it }
         Field(stringResource(R.string.address), address, keyboard = KeyboardType.Uri) { address = it }
         Field(stringResource(R.string.name), label) { label = it }
         Field(stringResource(R.string.port), port, keyboard = KeyboardType.Number) { port = it }
@@ -202,27 +210,30 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
             if (hasPassword) {
                 TextButton({ hasPassword = false }) { Text(stringResource(R.string.forget_password)) }
             } else {
-                Text(stringResource(R.string.ask_password), style = MaterialTheme.typography.bodySmall)
+                val ask = if (protocol.protocol.overSsh) R.string.ask_password else R.string.ask_password_telnet
+                Text(stringResource(ask), style = MaterialTheme.typography.bodySmall)
             }
-            KeyChoice(key, ui, model, { addingKey = it }) { key = it }
+            if (protocol.protocol.overSsh) KeyChoice(key, ui, model, { addingKey = it }) { key = it }
         }
         Field(stringResource(R.string.group), group) { group = it }
         val suggested = library.groups.filter { it.contains(group, ignoreCase = true) && it != group }.take(4)
         suggested.forEach { TextButton({ group = it }) { Text(it) } }
 
-        Text(stringResource(R.string.jump_hosts), style = MaterialTheme.typography.labelLarge)
-        Text(stringResource(R.string.jump_hosts_text), style = MaterialTheme.typography.bodySmall)
-        jumps.forEach { id ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val name = library.hosts.find { it.id == id }?.label ?: stringResource(R.string.missing_host)
-                Text(name, Modifier.weight(1f))
-                IconButton({ jumps = jumps - id }) { Icon(Icons.Filled.Close, stringResource(R.string.delete)) }
+        if (protocol.protocol.overSsh) {
+            Text(stringResource(R.string.jump_hosts), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.jump_hosts_text), style = MaterialTheme.typography.bodySmall)
+            jumps.forEach { id ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val name = library.hosts.find { it.id == id }?.label ?: stringResource(R.string.missing_host)
+                    Text(name, Modifier.weight(1f))
+                    IconButton({ jumps = jumps - id }) { Icon(Icons.Filled.Close, stringResource(R.string.delete)) }
+                }
             }
-        }
-        val others = library.hosts.filter { it.supported && it.id != host?.id && it.id !in jumps }
-        if (others.isNotEmpty()) {
-            Choice(stringResource(R.string.add_jump_host), null, others, { it.label }) { hop ->
-                if (hop != null) jumps = jumps + hop.id
+            val others = library.hosts.filter { it.protocol.overSsh && it.id != host?.id && it.id !in jumps }
+            if (others.isNotEmpty()) {
+                Choice(stringResource(R.string.add_jump_host), null, others, { it.label }) { hop ->
+                    if (hop != null) jumps = jumps + hop.id
+                }
             }
         }
         if (host != null) DeleteButton(host.label, !ui.busy) { model.delete(host) }

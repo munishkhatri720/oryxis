@@ -335,4 +335,23 @@
     <string name="listen_host">Open it on (127.0.0.1 keeps it private)</string>
     <string name="open_on_network">Everyone on the same network as this phone can use this port.</string>
     <string name="open_on_server">Everyone who can reach the server can use this port, if the server allows it.</string>
+
+    <!-- Mosh and Telnet. -->
+    <string name="protocol">Protocol</string>
+    <string name="protocol_mosh">Mosh: stays through network changes</string>
+    <string name="protocol_telnet">Telnet: for old devices</string>
+    <string name="mosh_text">Logs in with SSH, then goes on over UDP. The shell stays when the phone sleeps or changes between Wi-Fi and mobile data. The host needs the package \"mosh\", and its firewall must let UDP ports 60000 to 61000 through. The phone has to reach the host directly for that, also when the login goes through a jump host.</string>
+    <string name="mosh_more">More Mosh settings</string>
+    <string name="mosh_path">Path of mosh-server (optional)</string>
+    <string name="mosh_ports">UDP ports, like 60000:60010 (optional)</string>
+    <string name="mosh_command">Command instead of the shell (optional)</string>
+    <plurals name="mosh_quiet">
+        <item quantity="one">Nothing from the host for %1$d second. The shell goes on when the network is back.</item>
+        <item quantity="other">Nothing from the host for %1$d seconds. The shell goes on when the network is back.</item>
+    </plurals>
+    <string name="telnet_open">Telnet is not encrypted. Everyone on the way to the host can read what you type and see, and your password. Use SSH if the device has it.</string>
+    <string name="telnet_tls">Encrypt with TLS (the device must support it)</string>
+    <string name="any_certificate">Accept any certificate</string>
+    <string name="any_certificate_text">For a device with a certificate it made itself. Somebody in between could pose as the device, and would get your password. This setting stays on this phone.</string>
+    <string name="ask_password_telnet">User name and password are typed for you when the device asks. Leave them empty to type them yourself.</string>
 </resources>

@@ -544,6 +544,10 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     // Shells.
 
+    init {
+        watchNetwork(app) { state.value.tabs.forEach { it.session.value?.networkChanged() } }
+    }
+
     fun connect(host: Host) {
         val tab = dial(host)
         state.update { it.copy(tabs = it.tabs + tab, current = tab, page = null) }

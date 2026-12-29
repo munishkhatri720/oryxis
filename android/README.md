@@ -11,7 +11,8 @@ automatic locking; an encrypted backup in a private GitHub repository, Google
 Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sync with other devices, over the
 local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
-copying between hosts; local, remote and SOCKS port forwards.
+copying between hosts; local, remote and SOCKS port forwards. Shells over SSH,
+Mosh or Telnet.
 
 ## Install
 
@@ -78,6 +79,25 @@ plan the Worker's waiting requests use far more KV operations than a day
 allows (`signaling-worker/wrangler.jsonc.example` says how to turn that part
 off), so it takes the paid plan, or the Docker image or binary on a server of
 your own.
+
+## Mosh and Telnet
+
+The protocol is chosen at the top of a host's form, and is the desktop's own
+setting: a synced host opens the same way on both.
+
+**Mosh** logs in over SSH, starts `mosh-server` on the host and goes on over
+UDP. The shell stays through sleep and a change between Wi-Fi and mobile data;
+while nothing comes from the host, the terminal says for how long. The host
+needs the package `mosh`, and its firewall must let the UDP ports through
+(60000 to 61000, or the ones set in the form). UDP does not go through a jump
+host or a proxy, so the phone has to reach the host's address by itself. With
+both kinds of address, the phone takes IPv4, because a session cannot change
+from one to the other. Files and port forwards of the host run over SSH.
+
+**Telnet** is not encrypted, and the form says so. With TLS on, the
+certificate has to be one that a public authority signed, unless the host is
+set to accept any. That exception is never synced. Telnet has no files, no
+port forwards and no jump hosts.
 
 ## Build
 
@@ -154,7 +174,7 @@ cargo test -p oryxis-mobile            # the engine, against a real sshd
 ./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest  # the same, minified as a release
 ```
 
-The local tests need `sshd` (`apt install openssh-server`) and leave pictures
-of the screens in `app/build/screens/`.
+The local tests need `sshd` and `mosh-server` (`apt install openssh-server mosh`)
+and leave pictures of the screens in `app/build/screens/`.
 
 Licensed under AGPL-3.0-or-later, like the rest of the repository.

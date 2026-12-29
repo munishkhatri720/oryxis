@@ -13,59 +13,14 @@ use oryxis_core::models::connection::{AuthMethod, Connection};
 use oryxis_mobile::{
     FileKind, ForwardDirection, ForwardDraft, ForwardListener, Progress, stays_on_device,
     HostAuth, HostDraft, HostKeyDecision, IdentityDraft, KeyKind, KeyModifiers, MobileError,
-    MobileVault, ScreenFrame, SessionListener, SnippetDraft, TerminalKey, TerminalSession,
+    MobileVault, SnippetDraft, TerminalKey,
 };
 use oryxis_vault::VaultStore;
 
+use common::view::{wait_for, View};
 use common::{host, Answer, Server};
 
 const PASSWORD: &str = "correct horse";
-
-#[derive(Default)]
-struct View {
-    updated: tokio::sync::Notify,
-    closed: tokio::sync::Notify,
-    recognized: tokio::sync::Notify,
-}
-
-impl SessionListener for View {
-    fn updated(&self) {
-        self.updated.notify_one();
-    }
-
-    fn copied(&self, _: String) {}
-
-    fn recognized(&self) {
-        self.recognized.notify_one();
-    }
-
-    fn closed(&self) {
-        self.closed.notify_one();
-    }
-}
-
-fn text_of(frame: &ScreenFrame) -> String {
-    frame
-        .cells
-        .chunks(12)
-        .map(|c| char::from_u32(u32::from_le_bytes(c[..4].try_into().unwrap()) & 0x1f_ffff).unwrap())
-        .collect::<Vec<_>>()
-        .chunks(frame.cols.into())
-        .map(|row| row.iter().collect::<String>().trim_end().to_owned() + "\n")
-        .collect()
-}
-
-/// Read the screen as the app does, whenever told, until `text` is there.
-async fn wait_for(session: &TerminalSession, view: &View, text: &str) {
-    let seen = async {
-        while !text_of(&session.frame()).contains(text) {
-            view.updated.notified().await;
-        }
-    };
-    if tokio::time::timeout(Duration::from_secs(20), seen).await.is_err() {
-        panic!("{text:?} never showed:\n{}", text_of(&session.frame()));
-    }
-}
 
 /// A vault written by the desktop's own code, with a key and a host that
 /// uses it, and the server that accepts that key.

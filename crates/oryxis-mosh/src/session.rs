@@ -130,6 +130,10 @@ pub struct MoshSession {
     /// more than that stale.
     since_heard_ms: Arc<AtomicU64>,
     since_ack_ms: Arc<AtomicU64>,
+    /// Set once anything at all has come back from the server.
+    heard: Arc<AtomicBool>,
+    /// Set to have the driving task move to a fresh source port.
+    roaming: Arc<AtomicBool>,
 }
 
 impl MoshSession {
@@ -175,6 +179,8 @@ impl MoshSession {
         let closing = Arc::new(AtomicBool::new(false));
         let since_heard_ms = Arc::new(AtomicU64::new(0));
         let since_ack_ms = Arc::new(AtomicU64::new(0));
+        let heard = Arc::new(AtomicBool::new(false));
+        let roaming = Arc::new(AtomicBool::new(false));
 
         tokio::spawn(drive(
             protocol,
@@ -182,15 +188,16 @@ impl MoshSession {
             writer_rx,
             resize_rx,
             Arc::clone(&alive),
-            Arc::clone(&closing),
+            Wanted { closing: Arc::clone(&closing), roaming: Arc::clone(&roaming) },
             Health {
                 since_heard_ms: Arc::clone(&since_heard_ms),
                 since_ack_ms: Arc::clone(&since_ack_ms),
+                heard: Arc::clone(&heard),
             },
         ));
 
         Ok((
-            Self { writer_tx, resize_tx, alive, closing, since_heard_ms, since_ack_ms },
+            Self { writer_tx, resize_tx, alive, closing, since_heard_ms, since_ack_ms, heard, roaming },
             output_rx,
         ))
     }
@@ -211,6 +218,26 @@ impl MoshSession {
     #[must_use]
     pub fn link_state(&self) -> LinkState {
         classify(self.link_health())
+    }
+
+    /// Whether the server has answered at all.
+    ///
+    /// The key and port arrive over SSH, so a session opens just as well
+    /// where a firewall drops its UDP; this is how a caller tells the two
+    /// apart, which [`Self::is_alive`] by design does not.
+    #[must_use]
+    pub fn has_heard(&self) -> bool {
+        self.heard.load(Ordering::SeqCst)
+    }
+
+    /// Move to a fresh source port now, because the caller knows that the
+    /// network changed.
+    ///
+    /// The protocol does this by itself once a round trip has been missing
+    /// for ten seconds; a caller the operating system told about the change
+    /// saves the user that wait.
+    pub fn roam(&self) {
+        self.roaming.store(true, Ordering::SeqCst);
     }
 
     /// Send what the user typed.
@@ -259,6 +286,13 @@ impl MoshSession {
 struct Health {
     since_heard_ms: Arc<AtomicU64>,
     since_ack_ms: Arc<AtomicU64>,
+    heard: Arc<AtomicBool>,
+}
+
+/// What the driving task is asked to do, by flags it reads every cycle.
+struct Wanted {
+    closing: Arc<AtomicBool>,
+    roaming: Arc<AtomicBool>,
 }
 
 /// The task that owns the protocol session.
@@ -273,12 +307,15 @@ async fn drive(
     mut writer_rx: mpsc::UnboundedReceiver<Vec<u8>>,
     mut resize_rx: mpsc::UnboundedReceiver<(u16, u16)>,
     alive: Arc<AtomicBool>,
-    closing: Arc<AtomicBool>,
+    wanted: Wanted,
     health: Health,
 ) {
     let mut said_goodbye = false;
     loop {
-        if closing.load(Ordering::SeqCst) && !said_goodbye {
+        if wanted.roaming.swap(false, Ordering::SeqCst) {
+            protocol.roam_now();
+        }
+        if wanted.closing.load(Ordering::SeqCst) && !said_goodbye {
             protocol.shutdown();
             said_goodbye = true;
         }
@@ -312,7 +349,11 @@ async fn drive(
         // a link that has gone quiet produces no event to hang an update
         // on, and that silence is precisely what is worth reporting.
         let reading = protocol.link_health();
-        health.since_heard_ms.store(reading.since_heard_ms, Ordering::SeqCst);
+        let quiet_before = health.since_heard_ms.swap(reading.since_heard_ms, Ordering::SeqCst);
+        // Only a packet from the server turns this clock back.
+        if reading.since_heard_ms < quiet_before {
+            health.heard.store(true, Ordering::SeqCst);
+        }
         health.since_ack_ms.store(reading.since_ack_ms, Ordering::SeqCst);
 
         // What the terminal is missing, and nothing more. Empty on most
@@ -408,6 +449,26 @@ mod tests {
         session.resize(100, 30);
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(session.is_alive(), "silence is not the end of a mosh session");
+        assert!(!session.has_heard(), "and nobody answered either");
+    }
+
+    /// What a server follows after a change of network is a datagram from
+    /// somewhere new, so that is what asking for it has to produce.
+    #[tokio::test]
+    async fn roaming_leaves_from_another_port_at_once() {
+        let server = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let port = server.local_addr().unwrap().port();
+        let (session, _rx) =
+            MoshSession::connect("127.0.0.1", port, "AAAAAAAAAAAAAAAAAAAAAA", 80, 24, false).unwrap();
+        let mut buf = [0; 2048];
+        let (_, first) = server.recv_from(&mut buf).await.unwrap();
+        session.roam();
+        session.write(b"x").unwrap();
+        // Well inside the ten seconds the protocol waits by itself.
+        let moved = async {
+            while server.recv_from(&mut buf).await.unwrap().1 == first {}
+        };
+        tokio::time::timeout(Duration::from_secs(5), moved).await.expect("still the old port");
     }
 
     /// The clock has to advance with no server, no packets and nobody

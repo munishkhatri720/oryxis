@@ -7,6 +7,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
@@ -61,10 +62,12 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowNetwork
 import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.FileKind
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
+import uniffi.oryxis_mobile.HostProtocol
 import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
@@ -435,6 +438,108 @@ class AppTest {
             }
             waitFor("the host") { model.ui.value.library.hosts.size == 1 && !model.ui.value.busy }
             use(server)
+        }
+    }
+
+    private fun choose(field: String, option: String) {
+        app.onNodeWithText(field).performScrollTo().performClick()
+        app.waitForIdle()
+        tap(option)
+        app.waitForIdle()
+    }
+
+    @Test
+    fun aMoshShellFollowsTheNetwork() = withHost {
+        app.onNodeWithContentDescription("Edit").performClick()
+        choose("Protocol", "Mosh: stays through network changes")
+        app.onNodeWithText("More Mosh settings").performScrollTo().assertExists()
+        picture("16-mosh")
+        tap("Save")
+        waitFor("the change") { model.ui.value.page == null && !model.ui.value.busy }
+        assertEquals(HostProtocol.MOSH, model.ui.value.library.hosts.single().protocol)
+        app.onNodeWithText("Mosh · ", substring = true).assertExists()
+        picture("16-hosts")
+
+        tap("Test box")
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        val tab = model.ui.value.current!!
+        waitFor("the shell") { tab.status.value == Tab.Status.Open }
+        app.onNodeWithContentDescription("Files").assertExists()
+        tab.text("PS1='$ '; clear; echo pid-\$PPID-\$((40+2))\n")
+        waitFor("the server's number") { Regex("pid-\\d+-42").containsMatchIn(screenText()) }
+        val server = Regex("pid-(\\d+)-42").find(screenText())!!.groupValues[1]
+        fun signal(name: String) = assertEquals(0, ProcessBuilder("kill", name, server).start().waitFor())
+
+        val network = app.activity.getSystemService(ConnectivityManager::class.java)
+        val told = shadowOf(network).networkCallbacks
+        assertTrue(told.isNotEmpty())
+        told.forEach { it.onAvailable(ShadowNetwork.newInstance(7)) }
+        tab.text("echo moved-\$((1+1))\n")
+        waitFor("the shell on the new network") { "\nmoved-2" in screenText() }
+
+        signal("-STOP")
+        waitFor("the notice") { app.onAllNodesWithText("Nothing from the host", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        picture("16-quiet")
+        assertEquals(Tab.Status.Open, tab.status.value)
+        signal("-CONT")
+        waitFor("the network") { app.onAllNodesWithText("Nothing from the host", substring = true).fetchSemanticsNodes().isEmpty() }
+        tab.text("exit\n")
+        waitFor("the end") { tab.status.value is Tab.Status.Ended }
+    }
+
+    @Test
+    fun aTelnetHostIsLoggedInTo() {
+        createVaultWithoutBackup()
+        ServerSocket(0).use { listener ->
+            val heard = CompletableFuture.supplyAsync {
+                listener.accept().use { socket ->
+                    val input = socket.getInputStream().bufferedReader(Charsets.ISO_8859_1)
+                    val output = socket.getOutputStream()
+                    output.write("router login: ".toByteArray())
+                    val name = input.readLine()
+                    output.write("\r\nPassword: ".toByteArray())
+                    val password = input.readLine()
+                    output.write("\r\nwelcome\r\nrouter# ".toByteArray())
+                    val command = input.readLine()
+                    output.write("bye\r\n".toByteArray())
+                    listOf(name, password, command)
+                }
+            }
+            tap("Hosts")
+            app.onNodeWithContentDescription("Add").performClick()
+            choose("Protocol", "Telnet: for old devices")
+            app.onNodeWithText("Telnet is not encrypted", substring = true).assertExists()
+            // The port of the protocol, until the person types another.
+            app.onNode(hasText("Port") and hasText("23")).assertExists()
+            app.onNodeWithText("SSH key").assertDoesNotExist()
+            type("Address", "127.0.0.1")
+            type("Name", "Old router")
+            type("Username", "admin")
+            type("Password", "hunter2")
+            app.onNodeWithText("Protocol").performScrollTo()
+            picture("17-telnet")
+            app.onNodeWithText("Encrypt with TLS", substring = true).performScrollTo().performClick()
+            app.onNodeWithText("Accept any certificate").performScrollTo().performClick()
+            app.onNode(hasText("Port") and hasText("992")).assertExists()
+            picture("17-tls")
+            app.onNodeWithText("Encrypt with TLS", substring = true).performScrollTo().performClick()
+            app.onNode(hasText("Port") and hasSetTextAction()).performScrollTo()
+                .performTextReplacement(listener.localPort.toString())
+            tap("Save")
+            waitFor("the host") { model.ui.value.library.hosts.size == 1 && model.ui.value.page == null }
+            app.onNodeWithContentDescription("Files").assertDoesNotExist()
+            picture("17-hosts")
+            tap("Old router")
+            waitFor("the prompt") { "router#" in screenText() }
+            val tab = model.ui.value.current!!
+            picture("17-terminal")
+            tab.text("exit\n")
+            waitFor("the end") { tab.status.value is Tab.Status.Ended }
+            val (name, password, command) = heard.get()
+            // The options come before the name, on the same line.
+            assertTrue(name, name.endsWith("admin"))
+            assertEquals(listOf("hunter2", "exit"), listOf(password, command))
         }
     }
 

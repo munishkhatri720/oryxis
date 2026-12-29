@@ -115,6 +115,7 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
             // Clipped: the view fills its background, and would fill all of it.
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp).clipToBounds(),
         )
+        QuietNotice(tab)
         when (val now = status) {
             Tab.Status.Connecting -> Row(
                 Modifier.fillMaxWidth().padding(12.dp),
@@ -159,7 +160,11 @@ private fun Tabs(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit)
                 FilterChip(it === tab, { model.show(it) }, { Text(it.host.label) })
             }
         }
-        IconButton({ model.browse(tab.host) }) { Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files)) }
+        if (tab.host.protocol.overSsh) {
+            IconButton({ model.browse(tab.host) }) {
+                Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files))
+            }
+        }
         IconButton(onSnippets) { Icon(Icons.AutoMirrored.Filled.List, stringResource(R.string.snippets)) }
         IconButton({ model.close(tab) }) { Icon(Icons.Filled.Close, stringResource(R.string.close)) }
     }

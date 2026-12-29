@@ -2,14 +2,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use oryxis_core::models::mosh::MoshOptions;
+use oryxis_core::models::Connection;
 use oryxis_ssh::SshSession;
 use oryxis_vault::{VaultError, VaultStore};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::dial::DialPlan;
+use crate::dial::{DialPlan, Way};
+use crate::shell::{open_telnet, Output, Shell};
 use crate::terminal::{clamp_size, KeyModifiers, Requests, ScreenFrame, Terminal, TerminalKey};
-use crate::{prompts, ConnectPrompts, MobileError};
+use crate::{mosh, prompts, ConnectPrompts, MobileError};
 
 /// CHOSEN: long enough for a slow command, short enough that a wedged
 /// host gives the screen back.
@@ -73,7 +76,7 @@ impl Screen {
 /// An open shell and its screen.
 #[derive(uniffi::Object)]
 pub struct TerminalSession {
-    session: Arc<SshSession>,
+    shell: Shell,
     screen: Arc<Screen>,
 }
 
@@ -82,8 +85,7 @@ impl TerminalSession {
     fn input(&self, act: impl FnOnce(&mut Terminal) -> Vec<u8>) {
         let bytes = act(&mut self.screen.terminal());
         if !bytes.is_empty() {
-            // Fails only when the shell is gone, which `closed` reports.
-            let _ = self.session.write(&bytes);
+            self.shell.write(&bytes);
         }
         self.screen.announce();
     }
@@ -153,23 +155,30 @@ impl TerminalSession {
     pub fn resize(&self, cols: u16, rows: u16) {
         let (cols, rows) = clamp_size(cols, rows);
         self.screen.terminal().resize(cols, rows);
-        self.session.resize(cols, rows);
+        self.shell.resize(cols, rows);
         self.screen.announce();
     }
 
     pub fn is_alive(&self) -> bool {
-        self.session.is_alive()
+        self.shell.is_alive()
+    }
+
+    /// For how many seconds nothing came back from the server, once that is
+    /// worth telling. A Mosh shell outlives the silence, so it goes on
+    /// saying nothing where the others would end.
+    pub fn quiet_seconds(&self) -> Option<u32> {
+        self.shell.quiet_ms().map(|ms| u32::try_from(ms / 1000).unwrap_or(u32::MAX))
+    }
+
+    /// The phone moved to another network: a Mosh shell goes on from there
+    /// at once.
+    pub fn network_changed(&self) {
+        self.shell.network_changed();
     }
 
     /// End the shell. Not `close`: Kotlin's own `close()` frees the object.
     pub fn disconnect(&self) {
-        self.session.close();
-    }
-}
-
-impl Drop for TerminalSession {
-    fn drop(&mut self) {
-        self.session.close();
+        self.shell.close();
     }
 }
 
@@ -202,8 +211,50 @@ fn note_system(vault: &VaultStore, (id, hostname): &(Uuid, String), os: &str) ->
     Ok(same)
 }
 
+/// Find out the host's system in the background, over the login that is there.
+fn recognize(session: Arc<SshSession>, vault: Arc<Mutex<VaultStore>>, conn: &Connection, listener: Arc<dyn SessionListener>) {
+    let host = (conn.id, conn.hostname.clone());
+    tokio::spawn(async move {
+        // Bounded, or a server that never answers would keep the connection
+        // open after the shell was closed.
+        let Ok(Some(os)) = tokio::time::timeout(PROBE, session.detect_os()).await else { return };
+        drop(session);
+        let saved = note_system(&vault.lock().unwrap_or_else(|p| p.into_inner()), &host, &os);
+        match saved {
+            Ok(true) => listener.recognized(),
+            Ok(false) => {}
+            Err(e) => tracing::warn!("could not note the host's system: {e}"),
+        }
+    });
+}
+
+async fn open_ssh(
+    mut plan: DialPlan,
+    vault: Arc<Mutex<VaultStore>>,
+    cols: u16,
+    rows: u16,
+    prompts: Arc<dyn ConnectPrompts>,
+    listener: &Arc<dyn SessionListener>,
+) -> Result<(Shell, Output), MobileError> {
+    let options = plan.conn.mosh.clone().filter(MoshOptions::is_enabled);
+    if options.is_some() {
+        mosh::prefer_ipv4(&mut plan).await;
+    }
+    let conn = plan.conn.clone();
+    let (session, output) = dial(plan, Arc::clone(&vault), cols, rows, prompts).await?;
+    let session = Arc::new(session);
+    let opened = match options {
+        None => (Shell::Ssh(Arc::clone(&session)), Output::Bounded(output)),
+        Some(options) => mosh::open(Arc::clone(&session), &conn, &options, cols, rows).await?,
+    };
+    if conn.detected_os.is_none() {
+        recognize(session, vault, &conn, Arc::clone(listener));
+    }
+    Ok(opened)
+}
+
 pub(crate) async fn open(
-    plan: DialPlan,
+    way: Way,
     vault: Arc<Mutex<VaultStore>>,
     cols: u16,
     rows: u16,
@@ -211,30 +262,16 @@ pub(crate) async fn open(
     listener: Arc<dyn SessionListener>,
 ) -> Result<Arc<TerminalSession>, MobileError> {
     let (cols, rows) = clamp_size(cols, rows);
-    let (host, unknown) = ((plan.conn.id, plan.conn.hostname.clone()), plan.conn.detected_os.is_none());
-    let (session, mut output) = dial(plan, Arc::clone(&vault), cols, rows, prompts).await?;
-    let session = Arc::new(session);
-    if unknown {
-        // Bounded, or a server that never answers would keep the connection
-        // open after the shell was closed.
-        let (session, listener) = (Arc::clone(&session), Arc::clone(&listener));
-        tokio::spawn(async move {
-            let Ok(Some(os)) = tokio::time::timeout(PROBE, session.detect_os()).await else { return };
-            drop(session);
-            let saved = note_system(&vault.lock().unwrap_or_else(|p| p.into_inner()), &host, &os);
-            match saved {
-                Ok(true) => listener.recognized(),
-                Ok(false) => {}
-                Err(e) => tracing::warn!("could not note the host's system: {e}"),
-            }
-        });
-    }
+    let (shell, mut output) = match way {
+        Way::Ssh(plan) => open_ssh(*plan, vault, cols, rows, prompts, &listener).await?,
+        Way::Telnet(config) => open_telnet(*config, cols, rows).await?,
+    };
     let screen = Arc::new(Screen {
         terminal: Mutex::new(Terminal::new(cols, rows)),
         announced: AtomicBool::new(false),
         listener,
     });
-    let server = session.write_sender();
+    let server = shell.write_sender();
     let shown = Arc::clone(&screen);
     tokio::spawn(async move {
         loop {
@@ -252,7 +289,7 @@ pub(crate) async fn open(
         }
         shown.listener.closed();
     });
-    Ok(Arc::new(TerminalSession { session, screen }))
+    Ok(Arc::new(TerminalSession { shell, screen }))
 }
 
 pub(crate) async fn run(
