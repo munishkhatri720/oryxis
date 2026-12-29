@@ -8,6 +8,9 @@ use ironrdp_pdu::gcc::{ConnectionType, KeyboardType, RdpVersion};
 use ironrdp_pdu::rdp::capability_sets::{MajorPlatformType, RailSupportLevel};
 use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
 
+/// The US layout's id, for [`RdpConfig::keyboard_layout`].
+pub const US_KEYBOARD_LAYOUT: u32 = 0x0409;
+
 /// How to open one session.
 #[derive(Debug, Clone)]
 pub struct RdpConfig {
@@ -95,7 +98,8 @@ pub struct SharedFolder {
 /// Where a remote desktop's sound plays (`mstsc`'s three choices).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RemoteAudio {
-    /// On this machine's default output device.
+    /// On this machine's default output device (in a build with the `audio`
+    /// feature; else nowhere).
     #[default]
     Here,
     /// On the remote computer itself.

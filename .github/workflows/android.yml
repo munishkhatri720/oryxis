@@ -7,6 +7,9 @@ on:
     paths:
       - "android/**"
       - "crates/oryxis-mobile/**"
+      - "crates/oryxis-desktop/**"
+      - "crates/oryxis-vnc/**"
+      - "crates/oryxis-rdp/**"
       - "crates/oryxis-core/**"
       - "crates/oryxis-oauth/**"
       - "crates/oryxis-relay/**"
@@ -41,7 +44,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
-      - run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - run: sudo apt-get update && sudo apt-get install -y openssh-server openssl tigervnc-standalone-server xterm xrdp
       - run: cargo clippy --locked -p oryxis-mobile --all-targets -- -D warnings
       - run: cargo test --locked -p oryxis-mobile
 
@@ -60,7 +63,7 @@ jobs:
           cache: gradle
       - name: Install the NDK, cargo-ndk and an SSH server for the tests
         run: |
-          sudo apt-get update && sudo apt-get install -y openssh-server
+          sudo apt-get update && sudo apt-get install -y openssh-server openssl tigervnc-standalone-server xterm xrdp
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build

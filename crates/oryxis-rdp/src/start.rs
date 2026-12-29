@@ -120,6 +120,7 @@ where
                         &mut input_rx,
                         &mut stop,
                         config.scale_percent,
+                        config.keyboard_layout == crate::US_KEYBOARD_LAYOUT,
                         &mut carry,
                     )
                     .await;

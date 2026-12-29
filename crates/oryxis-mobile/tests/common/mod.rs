@@ -98,6 +98,7 @@ pub fn host(hostname: &str, port: u16) -> HostDraft {
         identity_id: None,
         group: None,
         jump_hosts: Vec::new(),
+        desktop: None,
     }
 }
 

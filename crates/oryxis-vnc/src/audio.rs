@@ -6,9 +6,11 @@
 //! PCM blocks; the format asked of QEMU is the first 16-bit layout the
 //! output device takes.
 
+#[cfg(feature = "audio")]
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex};
 
+#[cfg(feature = "audio")]
 use ironrdp_rdpsnd::client::RdpsndClientHandler as _;
 use ironrdp_rdpsnd::pdu::{AudioFormat, WaveFormat};
 
@@ -18,6 +20,7 @@ pub(crate) const S16: u8 = 3;
 /// Where the session's sound goes.
 pub(crate) enum Player {
     /// This machine's output device.
+    #[cfg(feature = "audio")]
     Device(Box<ironrdp_rdpsnd_native::cpal::RdpsndBackend>, AudioFormat),
     /// A test's buffer (`VncConfig::audio_tap`), with the format asked.
     Tap(Arc<Mutex<Vec<u8>>>, AudioFormat),
@@ -26,6 +29,7 @@ pub(crate) enum Player {
 impl std::fmt::Debug for Player {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            #[cfg(feature = "audio")]
             Player::Device(..) => "Player::Device",
             Player::Tap(..) => "Player::Tap",
         })
@@ -48,11 +52,18 @@ fn pcm(channels: u16, rate: u32) -> AudioFormat {
 impl Player {
     /// A player for this machine's output device, in the first layout it
     /// takes (stereo before mono, 48 kHz before 44.1 kHz).
-    pub(crate) fn device() -> Self {
+    #[cfg(feature = "audio")]
+    pub(crate) fn device() -> Option<Self> {
         let backend = ironrdp_rdpsnd_native::cpal::RdpsndBackend::new();
         let candidates = [pcm(2, 48_000), pcm(2, 44_100), pcm(1, 48_000), pcm(1, 44_100)];
         let format = backend.choose_formats(&candidates).into_iter().next().unwrap_or_else(|| pcm(2, 48_000));
-        Player::Device(Box::new(backend), format)
+        Some(Player::Device(Box::new(backend), format))
+    }
+
+    /// This build plays nothing.
+    #[cfg(not(feature = "audio"))]
+    pub(crate) fn device() -> Option<Self> {
+        None
     }
 
     /// A player that keeps the samples in `tap`, asking for stereo 48 kHz.
@@ -62,7 +73,9 @@ impl Player {
 
     fn format(&self) -> &AudioFormat {
         match self {
-            Player::Device(_, format) | Player::Tap(_, format) => format,
+            #[cfg(feature = "audio")]
+            Player::Device(_, format) => format,
+            Player::Tap(_, format) => format,
         }
     }
 
@@ -79,6 +92,7 @@ impl Player {
     /// A block of samples (little-endian 16-bit, whole frames).
     pub(crate) fn play(&mut self, samples: &[u8]) {
         match self {
+            #[cfg(feature = "audio")]
             Player::Device(backend, format) => backend.wave(format, 0, Cow::Borrowed(samples)),
             Player::Tap(tap, _) => {
                 if let Ok(mut tap) = tap.lock() {
@@ -90,8 +104,10 @@ impl Player {
 
     /// The stream ended: what is queued plays out, the device closes.
     pub(crate) fn end(&mut self) {
-        if let Player::Device(backend, _) = self {
-            backend.close();
+        match self {
+            #[cfg(feature = "audio")]
+            Player::Device(backend, _) => backend.close(),
+            Player::Tap(..) => {}
         }
     }
 }

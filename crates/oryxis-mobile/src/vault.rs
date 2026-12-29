@@ -6,6 +6,7 @@ use oryxis_core::os_brand;
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
+use crate::desktop::{self, RemoteDesktop};
 use crate::prompts::secret;
 use crate::session::{self, CommandResult, SessionListener, TerminalSession};
 use crate::sync::Live;
@@ -41,8 +42,11 @@ pub struct Host {
     pub jump_hosts: Vec<String>,
     /// Its system, or the icon picked for it on a desktop.
     pub brand: Option<HostBrand>,
-    /// Whether this device can open it (SSH only, for now).
+    /// Whether this device can open a shell on it (SSH only, for now).
     pub supported: bool,
+    /// Set for a remote desktop.
+    #[uniffi(default = None)]
+    pub desktop: Option<RemoteDesktop>,
 }
 
 /// What a host is drawn with.
@@ -86,6 +90,10 @@ pub struct HostDraft {
     /// A group's name or path; one that does not exist is created.
     pub group: Option<String>,
     pub jump_hosts: Vec<String>,
+    /// Makes the host this remote desktop. `None` leaves the kind of an
+    /// existing host as it is.
+    #[uniffi(default = None)]
+    pub desktop: Option<RemoteDesktop>,
 }
 
 /// One vault file. Safe to call from any thread; the calls that touch the
@@ -172,6 +180,7 @@ impl MobileVault {
             .into_iter()
             .map(|c| Host {
                 brand: brand_of(&c),
+                desktop: desktop::remote_desktop_of(&c),
                 id: c.id.to_string(),
                 has_password: with_password.contains(&c.id),
                 supported: c.protocol == ConnectionProtocol::Ssh,
@@ -237,6 +246,9 @@ impl MobileVault {
             return Err(MobileError::Invalid("A host cannot be reached through itself".into()));
         }
         conn.group_id = group_id(&store, draft.group.as_deref())?;
+        if let Some(desktop) = &draft.desktop {
+            desktop::apply(desktop, &mut conn)?;
+        }
         // The sync keeps the newest edit by this stamp, and the store
         // writes it as given.
         conn.updated_at = chrono::Utc::now();

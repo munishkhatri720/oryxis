@@ -171,10 +171,12 @@ pub(crate) async fn run(
             None => None,
         }
     });
-    if let Ok(mut s) = surface.lock()
-        && (s.width(), s.height()) != (width, height)
-    {
-        s.resize(width, height);
+    if let Ok(mut s) = surface.lock() {
+        if (s.width(), s.height()) != (width, height) {
+            s.resize(width, height);
+        }
+        // Until this connection's server says so.
+        s.set_resizable(false);
     }
     let (read_half, mut writer) = tokio::io::split(stream);
     let mut caps = Caps::new(width, height);
@@ -206,7 +208,7 @@ pub(crate) async fn run(
     let mut out = Vec::with_capacity(64);
     out.extend_from_slice(&[0, 0, 0, 0]);
     out.extend_from_slice(&decode::PIXEL_FORMAT);
-    let wants_audio = config.audio || config.audio_tap.is_some();
+    let wants_audio = (cfg!(feature = "audio") && config.audio) || config.audio_tap.is_some();
     let default_encodings;
     let encodings = match encodings {
         Some(encodings) => encodings,
@@ -331,11 +333,13 @@ pub(crate) async fn run(
                 Some(News::QemuAudio) => {
                     if wants_audio && player.is_none() {
                         let started = match &config.audio_tap {
-                            Some(tap) => crate::audio::Player::tap(Arc::clone(tap)),
+                            Some(tap) => Some(crate::audio::Player::tap(Arc::clone(tap))),
                             None => crate::audio::Player::device(),
                         };
-                        started.start(&mut out);
-                        player = Some(started);
+                        if let Some(started) = started {
+                            started.start(&mut out);
+                            player = Some(started);
+                        }
                     }
                 }
                 Some(News::AudioBegin) => tracing::debug!("vnc: the machine's sound begins"),
@@ -400,6 +404,9 @@ pub(crate) async fn run(
                 Some(News::Screen(id, flags)) => {
                     let first = caps.screen.is_none();
                     caps.screen = Some((id, flags));
+                    if first && let Ok(mut s) = surface.lock() {
+                        s.set_resizable(true);
+                    }
                     // A size the pane asked for before the server said it
                     // could take one.
                     if first && let Some((w, h)) = carry.wanted.filter(|w| *w != (caps.width, caps.height)) {

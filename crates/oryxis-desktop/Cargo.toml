@@ -14,8 +14,8 @@ ironrdp-egfx = "0.5"
 
 # Cisco's OpenH264 loaded at run time from the file the app downloaded
 # (Cisco's patent license covers its own binaries only); Media Foundation
-# on Windows.
-[target.'cfg(not(windows))'.dependencies]
+# on Windows; neither on a phone.
+[target.'cfg(not(any(windows, target_os = "android")))'.dependencies]
 ironrdp-egfx = { version = "0.5", features = ["openh264-libloading"] }
 
 [target.'cfg(windows)'.dependencies]

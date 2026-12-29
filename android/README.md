@@ -154,7 +154,8 @@ cargo test -p oryxis-mobile            # the engine, against a real sshd
 ./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest  # the same, minified as a release
 ```
 
-The local tests need `sshd` (`apt install openssh-server`) and leave pictures
-of the screens in `app/build/screens/`.
+The local tests need real servers (`apt install openssh-server openssl
+tigervnc-standalone-server xterm xrdp`) and leave pictures of the screens in
+`app/build/screens/`.
 
 Licensed under AGPL-3.0-or-later, like the rest of the repository.

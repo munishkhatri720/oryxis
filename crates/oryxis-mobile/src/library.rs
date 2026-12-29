@@ -4,6 +4,7 @@
 use oryxis_core::models::{self, Group};
 use oryxis_vault::{EcdsaCurveChoice, GenerateSpec, GeneratedKey, RsaBits};
 
+use crate::desktop::fingerprint;
 use crate::prompts::secret;
 use crate::vault::{parse_id, parse_optional};
 use crate::{MobileError, MobileVault};
@@ -63,7 +64,7 @@ pub struct SnippetDraft {
     pub command: String,
 }
 
-/// A server whose key was trusted.
+/// A server whose key, or a remote desktop's certificate, was trusted.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct KnownServer {
     pub id: String,
@@ -217,23 +218,31 @@ impl MobileVault {
     }
 
     pub fn known_servers(&self) -> Result<Vec<KnownServer>, MobileError> {
-        Ok(self
-            .unlocked()?
-            .list_known_hosts()?
-            .into_iter()
-            .map(|h| KnownServer {
-                id: h.id.to_string(),
-                hostname: h.hostname,
-                port: h.port,
-                key_type: h.key_type,
-                fingerprint: h.fingerprint,
-            })
-            .collect())
+        let store = self.unlocked()?;
+        let keys = store.list_known_hosts()?.into_iter().map(|h| KnownServer {
+            id: h.id.to_string(),
+            hostname: h.hostname,
+            port: h.port,
+            key_type: h.key_type,
+            fingerprint: h.fingerprint,
+        });
+        let certificates = store.list_rdp_certificates()?.into_iter().map(|c| KnownServer {
+            id: c.id.to_string(),
+            hostname: c.hostname,
+            port: c.port,
+            key_type: "TLS certificate".into(),
+            fingerprint: fingerprint(&c.sha256),
+        });
+        Ok(keys.chain(certificates).collect())
     }
 
     /// Stop trusting a server's key: the next connection asks again.
     pub fn forget_server(&self, id: String) -> Result<(), MobileError> {
-        Ok(self.unlocked()?.delete_known_host(&parse_id(&id)?)?)
+        let (store, id) = (self.unlocked()?, parse_id(&id)?);
+        if store.list_rdp_certificates()?.iter().any(|c| c.id == id) {
+            return Ok(store.delete_rdp_certificate(&id)?);
+        }
+        Ok(store.delete_known_host(&id)?)
     }
 }
 

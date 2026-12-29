@@ -96,3 +96,36 @@ impl InputSender {
     }
 }
 
+/// The key that types `c` on a US layout: its scan code (set 1) and
+/// whether Shift goes with it.
+pub fn us_key(c: char) -> Option<(u8, bool)> {
+    // Each row starts at a scan code and runs to the right.
+    const ROWS: [(u8, &str, &str); 6] = [
+        (0x02, "1234567890-=", "!@#$%^&*()_+"),
+        (0x10, "qwertyuiop[]", "QWERTYUIOP{}"),
+        (0x1e, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
+        (0x2b, "\\", "|"),
+        (0x2c, "zxcvbnm,./", "ZXCVBNM<>?"),
+        (0x39, " ", ""),
+    ];
+    ROWS.iter().find_map(|(first, plain, shifted)| {
+        let at = |row: &str| row.chars().position(|key| key == c).map(|n| first + n as u8);
+        at(plain).map(|code| (code, false)).or_else(|| at(shifted).map(|code| (code, true)))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::us_key;
+
+    #[test]
+    fn every_printable_character_has_its_us_key() {
+        assert!((' '..='~').all(|c| us_key(c).is_some()));
+        assert_eq!(us_key('a'), Some((0x1e, false)));
+        assert_eq!(us_key('`'), Some((0x29, false)));
+        assert_eq!(us_key('|'), Some((0x2b, true)));
+        assert_eq!(us_key('?'), Some((0x35, true)));
+        assert_eq!(us_key('=').zip(us_key('+')), Some(((0x0d, false), (0x0d, true))));
+        assert_eq!(us_key('\u{e9}'), None);
+    }
+}

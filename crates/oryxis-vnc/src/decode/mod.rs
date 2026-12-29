@@ -185,6 +185,11 @@ pub(crate) const MAX_CURSOR_SIDE: u16 = 512;
 
 /// Whether a desktop size is one this client takes.
 pub(crate) fn desktop_size_ok(width: u16, height: u16) -> bool {
+    // CHOSEN: 8K at most on a phone, where the largest size would take more
+    // memory than the system gives an app.
+    if cfg!(target_os = "android") && u32::from(width) * u32::from(height) > 7680 * 4320 {
+        return false;
+    }
     (1..=MAX_DESKTOP_SIDE).contains(&width) && (1..=MAX_DESKTOP_SIDE).contains(&height)
 }
 
