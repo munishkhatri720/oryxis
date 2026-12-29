@@ -357,8 +357,9 @@ class AppTest {
 
             // A long press selects the word under it, and Copy takes it.
             tab.text("clear; echo touched-word\n")
-            // With the prompt after it, so nothing moves under the finger.
-            waitFor("one line") { screenText().trim().run { startsWith("touched-word") && endsWith("me@box:~#") } }
+            // With the prompt after it (# for root, $ for others), so nothing
+            // moves under the finger.
+            waitFor("one line") { screenText().trim().run { startsWith("touched-word") && dropLast(1).endsWith("me@box:~") } }
             val terminal = terminalView(app.activity.window.decorView)!!
             val at = IntArray(2).also(terminal::getLocationInWindow).let { Offset(it[0] + 40f, it[1] + 10f) }
             app.onNode(isRoot()).performTouchInput { down(at) }
