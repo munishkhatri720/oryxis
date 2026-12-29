@@ -1,6 +1,6 @@
 name: Release the Android app
 
-# A tag `android-v0.6.0` builds, signs and publishes the app with that
+# A tag `android-v0.6.1` builds, signs and publishes the app with that
 # versionName as a GitHub release. Run by hand, it leaves the signed APK as
 # an artifact of the run instead. android/README.md says which secrets it
 # needs and how to make the key.

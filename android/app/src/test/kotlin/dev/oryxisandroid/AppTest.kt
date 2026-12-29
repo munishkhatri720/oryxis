@@ -758,7 +758,7 @@ class AppTest {
         app.onNodeWithText("Oryxis is locked").assertExists()
         app.onNode(hasSetTextAction()).assertDoesNotExist()
         picture("17-locked")
-        tap("Use password")
+        tap("Use vault password")
         type("Vault password", "correct horse")
         picture("17-password")
         // The keyboard's own button will do.

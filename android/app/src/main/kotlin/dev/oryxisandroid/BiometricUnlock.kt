@@ -25,19 +25,24 @@ import kotlin.coroutines.resume
 
 /**
  * Keeps the vault password sealed by a key that never leaves the phone's
- * secure hardware. The key works once per scan of a strong biometric, and
- * the system destroys it when a fingerprint or face is added.
+ * secure hardware. The key works once per unlock with a strong biometric or,
+ * from Android 11 on, the phone's PIN, pattern or password; it is gone when
+ * the screen lock is removed. Before Android 11 only a scan opens it, and a
+ * new fingerprint or face destroys it.
  */
 class BiometricUnlock(private val context: Context) {
-    private val file = context.noBackupFilesDir.resolve("biometric")
+    private val file = context.noBackupFilesDir.resolve("screen-lock")
 
-    private val on = MutableStateFlow(file.exists())
+    /** From before the PIN was accepted: its key takes nothing but a scan. */
+    private val oldFile = context.noBackupFilesDir.resolve("biometric")
+
+    private val on = MutableStateFlow(file.exists() || oldFile.exists())
     val isOn = on.asStateFlow()
 
     fun isAvailable(): Boolean {
         val manager = context.getSystemService(BiometricManager::class.java) ?: return false
         val answer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            manager.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            manager.canAuthenticate(SCAN_OR_PIN)
         } else {
             @Suppress("DEPRECATION")
             manager.canAuthenticate()
@@ -47,15 +52,19 @@ class BiometricUnlock(private val context: Context) {
 
     fun turnOff() {
         file.delete()
+        oldFile.delete()
         try {
-            keyStore().deleteEntry(KEY)
+            keyStore().apply {
+                deleteEntry(KEY)
+                deleteEntry(OLD_KEY)
+            }
         } catch (_: GeneralSecurityException) {
             // Without the file it opens nothing.
         }
         on.value = false
     }
 
-    /** Seal [password] after a scan. A cancelled scan leaves it off. */
+    /** Seal [password], once the person unlocked. Cancelled, it stays as it was. */
     suspend fun turnOn(activity: Activity, password: String) {
         try {
             val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, newKey()) }
@@ -65,6 +74,8 @@ class BiometricUnlock(private val context: Context) {
             val part = File(file.path + ".new")
             part.writeBytes(ready.iv + sealed)
             if (!part.renameTo(file)) throw IOException()
+            oldFile.delete()
+            keyStore().deleteEntry(OLD_KEY)
             on.value = true
         } catch (e: Exception) {
             if (!isExpected(e)) throw e
@@ -88,14 +99,18 @@ class BiometricUnlock(private val context: Context) {
     suspend fun open(activity: Activity): Opened {
         try {
             var typing = false
-            val stored = file.readBytes()
-            val key = keyStore().getKey(KEY, null) as SecretKey? ?: throw KeyPermanentlyInvalidatedException()
+            val old = !file.exists()
+            val stored = (if (old) oldFile else file).readBytes()
+            val key = keyStore().getKey(if (old) OLD_KEY else KEY, null) as SecretKey? ?: throw KeyPermanentlyInvalidatedException()
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, stored, 0, IV_BYTES))
-            val ready = scan(activity, cipher) { typing = true }
+            val ready = scan(activity, cipher, onlyScan = old) { typing = true }
                 ?: return if (typing) Opened.UsePassword else Opened.Nothing
             val password = ready.doFinal(stored, IV_BYTES, stored.size - IV_BYTES)
-            return Opened.Password(password.decodeToString()).also { password.fill(0) }
+            val opened = Opened.Password(password.decodeToString()).also { password.fill(0) }
+            // Once more, this one time, for a key that takes the PIN too.
+            if (old && acceptsPin) turnOn(activity, opened.password)
+            return opened
         } catch (e: Exception) {
             if (!isExpected(e)) throw e
             turnOff()
@@ -118,9 +133,12 @@ class BiometricUnlock(private val context: Context) {
             // Before Android 11 a key without a time limit asks for a
             // strong biometric on every use, which is what this spells out.
             .setUserAuthenticationRequired(true)
-            .setInvalidatedByBiometricEnrollment(true)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            spec.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+            spec.setUserAuthenticationParameters(
+                0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL,
+            )
+        } else {
+            spec.setInvalidatedByBiometricEnrollment(true)
         }
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
             .apply { init(spec.build()) }
@@ -130,6 +148,7 @@ class BiometricUnlock(private val context: Context) {
     private suspend fun scan(
         activity: Activity,
         cipher: Cipher,
+        onlyScan: Boolean = !acceptsPin,
         onPassword: () -> Unit = {},
     ): Cipher? = suspendCancellableCoroutine { waiting ->
         val cancel = CancellationSignal()
@@ -137,12 +156,17 @@ class BiometricUnlock(private val context: Context) {
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle(activity.getString(R.string.app_name))
             .setConfirmationRequired(false)
-            .setNegativeButton(activity.getString(R.string.use_password), activity.mainExecutor) { _, _ ->
+        if (onlyScan) {
+            prompt.setNegativeButton(activity.getString(R.string.use_password), activity.mainExecutor) { _, _ ->
                 onPassword()
                 if (waiting.isActive) waiting.resume(null)
             }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            prompt.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            // With the PIN, the system puts its own button for it there.
+            prompt.setAllowedAuthenticators(
+                if (onlyScan) BiometricManager.Authenticators.BIOMETRIC_STRONG else SCAN_OR_PIN,
+            )
         }
         prompt.build().authenticate(
             BiometricPrompt.CryptoObject(cipher),
@@ -167,7 +191,13 @@ class BiometricUnlock(private val context: Context) {
 
     private companion object {
         const val PROVIDER = "AndroidKeyStore"
-        const val KEY = "vault-password"
+        const val KEY = "vault-password-screen-lock"
+        const val OLD_KEY = "vault-password"
+
+        /** Before Android 11, a PIN cannot open a key for a single use. */
+        val acceptsPin = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        const val SCAN_OR_PIN =
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
         const val CIPHER = "AES/GCM/NoPadding"
         const val IV_BYTES = 12
     }

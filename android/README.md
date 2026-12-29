@@ -6,7 +6,7 @@ through `crates/oryxis-mobile` (UniFFI). Not an official Oryxis release.
 
 **State:** hosts with groups, search, jump hosts, keys, identities and
 snippets; a terminal with tabs, an extra key row, selection and pinch zoom;
-shells that stay open in the background; fingerprint or face unlock and
+shells that stay open in the background; unlock by fingerprint, face or phone PIN and
 automatic locking; an encrypted backup in a private GitHub repository, Google
 Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sync with other devices, over the
 local network or a relay; encrypted `.oryxis` files. A file browser
@@ -126,8 +126,8 @@ To cut a release, raise `versionCode` and `versionName` in
 `android-v` and the versionName:
 
 ```bash
-git tag android-v0.6.0
-git push origin android-v0.6.0
+git tag android-v0.6.1
+git push origin android-v0.6.1
 ```
 
 The workflow refuses a tag that does not match, and puts the APK and its
