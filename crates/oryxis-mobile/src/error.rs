@@ -18,6 +18,10 @@ pub enum MobileError {
     KeyNeedsPassphrase,
     #[error("Wrong key passphrase")]
     WrongKeyPassphrase,
+    #[error("The passphrase does not open this backup")]
+    WrongPassphrase,
+    #[error("No connection to the internet, or GitHub is down")]
+    Offline,
     #[error("Not found: {0}")]
     NotFound(String),
     #[error("{0}")]
@@ -26,6 +30,10 @@ pub enum MobileError {
     Vault(String),
     #[error("{0}")]
     Connection(String),
+    #[error("{0}")]
+    Backup(String),
+    #[error("{0}")]
+    Sync(String),
 }
 
 impl From<VaultError> for MobileError {

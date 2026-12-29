@@ -26,6 +26,7 @@ use crate::protocol::{self, SyncMessage, PROTOCOL_VERSION};
 use crate::relay_seal::{End, RelaySeal};
 use crate::transport;
 
+use super::relay_glue::RelayRoutes;
 use super::manifest::{
     active_peer_pubkey, apply_records, build_manifest, collect_records, peer_shared_secret,
 };
@@ -257,6 +258,7 @@ pub(super) async fn sync_all_peers(
     identity: &DeviceIdentity,
     config: &SyncConfig,
     event_tx: &mpsc::UnboundedSender<SyncEvent>,
+    relay_routes: &RelayRoutes,
 ) -> Result<(), SyncError> {
     let peers = {
         let v = vault.lock().map_err(|_| SyncError::Vault("Lock".into()))?;
@@ -273,8 +275,9 @@ pub(super) async fn sync_all_peers(
         let identity = identity.clone();
         let config = config.clone();
         let event_tx = event_tx.clone();
+        let relay_routes = relay_routes.clone();
         tasks.spawn(async move {
-            sync_one_peer(&vault, &identity, &config, &event_tx, &peer).await;
+            sync_one_peer(&vault, &identity, &config, &event_tx, &relay_routes, &peer).await;
         });
     }
     // Drain every task. A panicked task is logged and skipped; it
@@ -303,6 +306,7 @@ async fn sync_one_peer(
     identity: &DeviceIdentity,
     config: &SyncConfig,
     event_tx: &mpsc::UnboundedSender<SyncEvent>,
+    relay_routes: &RelayRoutes,
     peer: &oryxis_vault::SyncPeerRow,
 ) {
     let _ = event_tx.send(SyncEvent::SyncStarted { peer_id: peer.peer_id });
@@ -360,14 +364,7 @@ async fn sync_one_peer(
             let token = config.signaling_token.clone().unwrap_or_default();
             match tokio::time::timeout(
                 RELAY_SYNC_TIMEOUT,
-                sync_with_peer_via_relay(
-                    vault,
-                    identity,
-                    relay_url,
-                    &token,
-                    &peer.peer_id,
-                    event_tx,
-                ),
+                sync_with_peer_via_relay(vault, identity, (relay_url, &token), &peer.peer_id, event_tx, relay_routes),
             )
             .await
             {
@@ -415,8 +412,8 @@ pub(super) fn relay_secret(
     })
 }
 
-/// Client side of a relay-based sync session: bind a `RelayClient`
-/// long-poll inbox to the peer, run a three-step Ed25519 handshake
+/// Client side of a relay-based sync session: open a route to the peer
+/// (`RelayRoutes`), run a three-step Ed25519 handshake
 /// (`RelayHello` / `RelayHelloAck` / `RelayAuth`) over the relay so the
 /// peer cannot be impersonated by anyone who happens to know its
 /// `device_id`, then run the same `run_sync_session_as_client` flow
@@ -425,22 +422,17 @@ pub(super) fn relay_secret(
 async fn sync_with_peer_via_relay(
     vault: &Arc<std::sync::Mutex<VaultStore>>,
     identity: &DeviceIdentity,
-    relay_url: &str,
-    relay_token: &str,
+    (relay_url, relay_token): (&str, &str),
     peer_id: &Uuid,
     event_tx: &mpsc::UnboundedSender<SyncEvent>,
+    relay_routes: &RelayRoutes,
 ) -> Result<(usize, usize), SyncError> {
     let client = crate::relay::RelayClient::new(
         relay_url,
         relay_token,
         identity.device_id,
     )?;
-    let mut transport = transport::SessionTransport::RelayClient {
-        client,
-        peer_id: *peer_id,
-        my_id: identity.device_id,
-        seal: None,
-    };
+    let (mut transport, _opened) = relay_routes.open(client, *peer_id, identity.device_id).await;
 
     let client_nonce = crypto::random_relay_nonce();
     transport

@@ -13,15 +13,19 @@
 //! device keeps its own local state and tombstones, so a lost upload race
 //! self-heals on the next round.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 
 use oryxis_vault::VaultStore;
+use serde::de::IgnoredAny;
+use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::crypto;
 use crate::engine::{apply_records, build_manifest, collect_records};
 use crate::error::SyncError;
-use crate::protocol::{DeltaRef, SyncRecord};
+use crate::protocol::{DeltaRef, EntityType, SyncRecord};
 
 /// Header prefixing a sealed snapshot. A wrong-format or truncated file
 /// then fails on the magic/version check instead of being fed to the
@@ -131,6 +135,90 @@ pub fn merge_snapshot(
     let count = records.len();
     apply_records(vault, &records, Some(secret))?;
     Ok(count)
+}
+
+/// Whether `secret` opens this snapshot. A file that is no snapshot, or
+/// one from a newer version, is an error: nothing was learned about the
+/// secret.
+pub fn snapshot_opens(blob: &[u8], secret: &[u8; 32]) -> Result<bool, SyncError> {
+    Ok(crypto::decrypt_payload(parse_header(blob)?, secret).is_ok())
+}
+
+/// Whether the snapshot is missing a credential this vault would put in
+/// it: one written while `sync_passwords` was off, here or on another
+/// device. [`vault_signature`] cannot tell, since the setting changes
+/// neither an id nor a timestamp, and a backup restored from such a file
+/// would come back without its passwords and private keys.
+pub fn snapshot_lacks_secrets(
+    vault: &Arc<Mutex<VaultStore>>,
+    blob: &[u8],
+    secret: &[u8; 32],
+) -> Result<bool, SyncError> {
+    let refs: Vec<DeltaRef> = build_manifest(vault)?
+        .into_iter()
+        .filter(|e| !e.is_deleted && CREDENTIAL_HOLDERS.contains(&e.entity_type))
+        .map(|e| DeltaRef { entity_type: e.entity_type, entity_id: e.entity_id })
+        .collect();
+    let ours = credentials(&collect_records(vault, &refs, Some(secret))?, secret)?;
+    if ours.is_empty() {
+        return Ok(false);
+    }
+    let json = Zeroizing::new(crypto::decrypt_payload(parse_header(blob)?, secret)?);
+    let records: Vec<SyncRecord> = serde_json::from_slice(&json)
+        .map_err(|e| SyncError::Protocol(format!("snapshot decode: {e}")))?;
+    Ok(!ours.is_subset(&credentials(&records, secret)?))
+}
+
+/// The entity types whose record can carry a credential.
+const CREDENTIAL_HOLDERS: [EntityType; 5] = [
+    EntityType::Connection,
+    EntityType::SshKey,
+    EntityType::Identity,
+    EntityType::ProxyIdentity,
+    EntityType::CloudProfile,
+];
+
+/// Which credentials these records carry (which, not what).
+fn credentials(
+    records: &[SyncRecord],
+    secret: &[u8; 32],
+) -> Result<HashSet<(Uuid, &'static str)>, SyncError> {
+    /// The fields of the wrappers in `protocol` that hold one.
+    #[derive(serde::Deserialize)]
+    struct Held {
+        password: Option<IgnoredAny>,
+        proxy_password: Option<IgnoredAny>,
+        totp_secret: Option<IgnoredAny>,
+        target_password: Option<IgnoredAny>,
+        private_key: Option<IgnoredAny>,
+        secret: Option<IgnoredAny>,
+        #[serde(default)]
+        custom_field_secrets: Vec<IgnoredAny>,
+    }
+    let cipher = crypto::PayloadCipher::new(secret)?;
+    let mut found = HashSet::new();
+    for record in records {
+        if record.is_deleted || !CREDENTIAL_HOLDERS.contains(&record.entity_type) {
+            continue;
+        }
+        let payload = Zeroizing::new(cipher.decrypt(&record.payload)?);
+        let held: Held = serde_json::from_slice(&payload)
+            .map_err(|e| SyncError::Protocol(format!("record decode: {e}")))?;
+        for (name, present) in [
+            ("password", held.password.is_some()),
+            ("proxy_password", held.proxy_password.is_some()),
+            ("totp_secret", held.totp_secret.is_some()),
+            ("target_password", held.target_password.is_some()),
+            ("private_key", held.private_key.is_some()),
+            ("secret", held.secret.is_some()),
+            ("custom_field_secrets", !held.custom_field_secrets.is_empty()),
+        ] {
+            if present {
+                found.insert((record.entity_id, name));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Validate the snapshot header and return the sealed body that follows

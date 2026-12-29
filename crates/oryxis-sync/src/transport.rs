@@ -153,7 +153,8 @@ pub enum SessionTransport {
         send: quinn::SendStream,
         recv: quinn::RecvStream,
     },
-    /// Initiator side of a relay session: we POST outbound frames
+    /// Initiator side of a relay session on a device whose inbox nobody
+    /// else reads: we POST outbound frames
     /// directly via `RelayClient::send` and long-poll our own inbox
     /// for the peer's responses. Frames from a different sender on
     /// our inbox are dropped (we sync with one peer at a time).
@@ -164,7 +165,8 @@ pub enum SessionTransport {
         /// Set once the handshake is through (`seal_frames`).
         seal: Option<Box<RelaySeal>>,
     },
-    /// Responder side of a relay session: a background inbox listener
+    /// Either side of a relay session on a device with the engine
+    /// running: its background inbox listener
     /// demuxes incoming frames by sender into per-session mpsc queues;
     /// this variant pulls from one such queue while still sending via
     /// `RelayClient::send` directly.

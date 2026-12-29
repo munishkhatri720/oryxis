@@ -22,9 +22,9 @@ pub mod transport;
 
 pub use config::{SyncConfig, SyncMode, SyncTransport};
 pub use engine::{
-    build_full_snapshot, format_pairing_link, merge_snapshot, parse_pairing_link, vault_signature,
-    PeerGuard, SyncEngine,
-    SyncEvent, SyncHandle, SyncListener,
+    build_full_snapshot, format_pairing_link, merge_snapshot, parse_pairing_link,
+    snapshot_lacks_secrets, snapshot_opens, vault_signature, PeerGuard, SyncEngine, SyncEvent,
+    SyncHandle, SyncListener,
 };
 pub use error::SyncError;
 pub use crypto::DeviceIdentity;

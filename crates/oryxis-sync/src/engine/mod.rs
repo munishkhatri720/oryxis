@@ -268,13 +268,15 @@ pub use listener::SyncListener;
 pub use pairing::{
     format_pairing_link, parse_pairing_link, sanitize_device_name, PeerGuard, DEVICE_NAME_MAX_CHARS,
 };
-pub use snapshot::{build_full_snapshot, merge_snapshot, vault_signature};
+pub use snapshot::{
+    build_full_snapshot, merge_snapshot, snapshot_lacks_secrets, snapshot_opens, vault_signature,
+};
 
 // Re-exported so `crate::engine::build_manifest` etc. still resolve
 // for the in-crate integration tests after the manifest split.
 #[allow(unused_imports)]
 pub(crate) use manifest::{apply_records, build_manifest, collect_records};
-use relay_glue::run_relay_inbound_session;
+use relay_glue::{run_relay_inbound_session, RelayRoutes, Routed};
 pub(crate) use session::derive_session_exporter;
 use session::{handle_incoming, sync_all_peers, Route};
 
@@ -313,6 +315,7 @@ pub struct SyncEngine {
     listener: Option<Arc<SyncListener>>,
     /// Refuses pairing an identity another local vault already paired.
     guard: PeerGuard,
+    relay_routes: RelayRoutes,
 }
 
 impl SyncEngine {
@@ -358,6 +361,7 @@ impl SyncEngine {
             hosting_pairing: Arc::new(std::sync::Mutex::new(None)),
             listener: None,
             guard: PeerGuard::default(),
+            relay_routes: RelayRoutes::default(),
             bound_port: 0,
             mdns_register: None,
             mdns_browse: None,
@@ -618,6 +622,7 @@ impl SyncEngine {
             let identity = self.identity.clone();
             let config = self.config.clone();
             let event_tx = self.event_tx.clone();
+            let relay_routes = self.relay_routes.clone();
             let mut shutdown_rx = shutdown_tx.subscribe();
             tokio::spawn(async move {
                 let mut ticker = tokio::time::interval(std::time::Duration::from_secs(interval));
@@ -625,7 +630,7 @@ impl SyncEngine {
                 loop {
                     tokio::select! {
                         _ = ticker.tick() => {
-                            let _ = sync_all_peers(&vault, &identity, &config, &event_tx).await;
+                            let _ = sync_all_peers(&vault, &identity, &config, &event_tx, &relay_routes).await;
                         }
                         _ = shutdown_rx.recv() => break,
                     }
@@ -676,12 +681,17 @@ impl SyncEngine {
             let event_tx = self.event_tx.clone();
             let hosting_pairing = self.hosting_pairing.clone();
             let guard = self.guard.clone();
+            // Before this returns, so that a session opened right after
+            // already gets its answers from the listener.
+            let listening = self.relay_routes.listen();
+            let relay_routes = self.relay_routes.clone();
             let mut shutdown_rx = shutdown_tx.subscribe();
             // Cloned into the listener so every spawned session can
             // subscribe and die with the engine instead of lingering
             // until its transport errors out.
             let session_shutdown_tx = shutdown_tx.clone();
             tokio::spawn(async move {
+                let _listening = listening;
                 let client = match crate::relay::RelayClient::new(&relay_url, &token, my_id) {
                     Ok(client) => client,
                     Err(e) => {
@@ -752,6 +762,10 @@ impl SyncEngine {
                                     continue;
                                 }
                             };
+                            let msg = match relay_routes.route(&my_id, &from, msg) {
+                                Routed::Taken => continue,
+                                Routed::Theirs(msg) => msg,
+                            };
                             // Forward to an existing session if any.
                             // Mutex poison: recover the inner value
                             // (the map is just a routing table; a
@@ -765,7 +779,12 @@ impl SyncEngine {
                                     Ok(g) => g,
                                     Err(p) => p.into_inner(),
                                 };
-                                if let Some(tx) = map.get(&from) {
+                                // The first frame of a new session ends an
+                                // old one: a pairing lingers for a while
+                                // after its last frame, and would swallow
+                                // the first sync.
+                                let opens = relay_glue::opens_session(&msg);
+                                if let Some(tx) = map.get(&from).filter(|_| !opens) {
                                     if tx.send(msg.clone()).is_ok() {
                                         continue;
                                     }
@@ -776,6 +795,7 @@ impl SyncEngine {
                             // and RelayHello are the only valid session
                             // openers; other messages are dropped.
                             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                            relay_routes.serve(from, &tx);
                             match sessions.lock() {
                                 Ok(mut g) => g.insert(from, tx.clone()),
                                 Err(p) => p.into_inner().insert(from, tx.clone()),
@@ -788,6 +808,7 @@ impl SyncEngine {
                             let hosting_pairing = hosting_pairing.clone();
                             let guard = guard.clone();
                             let sessions = sessions.clone();
+                            let own = tx.downgrade();
                             let mut session_shutdown_rx =
                                 session_shutdown_tx.subscribe();
                             tokio::spawn(async move {
@@ -809,10 +830,14 @@ impl SyncEngine {
                                         );
                                     }
                                 }
-                                match sessions.lock() {
-                                    Ok(mut g) => g.remove(&from),
-                                    Err(p) => p.into_inner().remove(&from),
+                                let mut map = match sessions.lock() {
+                                    Ok(g) => g,
+                                    Err(p) => p.into_inner(),
                                 };
+                                // Not the one that took its place.
+                                if own.upgrade().is_some_and(|own| map.get(&from).is_some_and(|tx| tx.same_channel(&own))) {
+                                    map.remove(&from);
+                                }
                             });
                         }
                     }
@@ -863,6 +888,7 @@ impl SyncEngine {
             event_tx: self.event_tx.clone(),
             hosting_pairing: self.hosting_pairing.clone(),
             guard: self.guard.clone(),
+            relay_routes: self.relay_routes.clone(),
             listen_port: self.bound_port,
         }
     }
@@ -958,6 +984,7 @@ pub struct SyncHandle {
     event_tx: mpsc::UnboundedSender<SyncEvent>,
     hosting_pairing: Arc<std::sync::Mutex<Option<HostingPairing>>>,
     guard: PeerGuard,
+    relay_routes: RelayRoutes,
     listen_port: u16,
 }
 
@@ -969,7 +996,7 @@ impl SyncHandle {
     /// background task: it locks the vault only in short bursts, never
     /// across an `.await`.
     pub async fn sync_now(&self) -> Result<(), SyncError> {
-        sync_all_peers(&self.vault, &self.identity, &self.config, &self.event_tx).await
+        sync_all_peers(&self.vault, &self.identity, &self.config, &self.event_tx, &self.relay_routes).await
     }
 
     /// Begin hosting a pairing code. Returns the 6-digit code to show
@@ -1225,13 +1252,9 @@ impl SyncHandle {
             self.identity.device_id,
         )
         .map_err(|e| SyncError::PairingFailed(e.to_string()))?;
-        let mut transport = transport::SessionTransport::RelayClient {
-            client,
-            peer_id: host_device_id,
-            my_id: self.identity.device_id,
-            // The pairing exchange seals what it says by itself.
-            seal: None,
-        };
+        // The pairing exchange seals what it says by itself.
+        let (mut transport, _opened) =
+            self.relay_routes.open(client, host_device_id, self.identity.device_id).await;
         pairing::run_pairing_as_joiner(
             &mut transport,
             &self.identity,

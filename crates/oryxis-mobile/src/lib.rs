@@ -5,18 +5,27 @@
 //! synced host means the same thing on both. UniFFI writes the Kotlin
 //! side from the types exported here.
 
+#[cfg(target_os = "android")]
+mod android;
+mod backup;
 mod dial;
 mod error;
 mod library;
 mod prompts;
 mod session;
+mod sync;
 mod terminal;
 mod vault;
 
+pub use backup::{
+    backup_folder_typed, new_repository_page, new_token_page, suggest_passphrase, BackupAccount, BackupProblem,
+    BackupStatus, RecoverySheet,
+};
 pub use error::MobileError;
 pub use library::{Identity, IdentityDraft, Key, KeyKind, KnownServer, Snippet, SnippetDraft};
 pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt};
 pub use session::{CommandResult, SessionListener, TerminalSession};
+pub use sync::{is_pairing_link, PairingOffer, Peer, SyncListener, SyncSettings, SyncStatus};
 pub use terminal::{
     CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,
 };

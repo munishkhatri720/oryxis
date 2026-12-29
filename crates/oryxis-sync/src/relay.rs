@@ -18,6 +18,11 @@ use uuid::Uuid;
 use crate::error::SyncError;
 use crate::protocol::SyncMessage;
 
+/// How often a frame the relay refused for its rate is sent again, and how
+/// long after.
+const SEND_AGAIN_MAX: u32 = 20;
+const SEND_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_millis(1100);
+
 /// Default long-poll window used by `recv` between empty responses.
 /// Matches the servers' `MAX_WAIT_MS` (worker.js + oryxis-relay);
 /// bigger doesn't help. Kept long on purpose: every empty window is
@@ -109,24 +114,34 @@ impl RelayClient {
             )));
         }
         let url = format!("{}/relay/{recipient}/inbox", self.base_url);
-        let resp = self
-            .http
-            .post(&url)
-            .bearer_auth(&self.token)
-            .header("X-Sender-Id", self.sender_id.to_string())
-            .header("Content-Type", "application/octet-stream")
-            .body(frame_body)
-            .send()
-            .await
-            .map_err(|e| SyncError::Transport(format!("relay POST: {e}")))?;
-        if !resp.status().is_success() {
+        let mut refused = 0;
+        loop {
+            let resp = self
+                .http
+                .post(&url)
+                .bearer_auth(&self.token)
+                .header("X-Sender-Id", self.sender_id.to_string())
+                .header("Content-Type", "application/octet-stream")
+                .body(frame_body.clone())
+                .send()
+                .await
+                .map_err(|e| SyncError::Transport(format!("relay POST: {e}")))?;
             let status = resp.status();
+            if status.is_success() {
+                return Ok(());
+            }
+            // The relay takes a few frames at once and then one a second
+            // from each sender. One it refused was not queued: send it again.
+            if status.as_u16() == 429 && refused < SEND_AGAIN_MAX {
+                refused += 1;
+                tokio::time::sleep(SEND_AGAIN_AFTER).await;
+                continue;
+            }
             let body = resp.text().await.unwrap_or_default();
             return Err(SyncError::Transport(format!(
                 "relay POST {url} -> {status}: {body}"
             )));
         }
-        Ok(())
     }
 
     /// Block via long-poll until a frame addressed to `my_id` arrives.

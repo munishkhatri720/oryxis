@@ -641,6 +641,16 @@ impl VaultStore {
         Ok(store)
     }
 
+    /// A second handle on the same file, unlocked with the key this one
+    /// holds: for a background task that must not see the vault lock under
+    /// it halfway through a round, without deriving the key again.
+    pub fn second_handle(&self) -> Result<Self, VaultError> {
+        let key = self.require_unlocked()?;
+        let mut other = Self::open(&self.db_path)?;
+        other.master_key = Some(Zeroizing::new(key.to_vec()));
+        Ok(other)
+    }
+
     /// Filesystem path of the SQLite database backing this vault. The
     /// sync engine opens its own handle on this same path (see
     /// `oryxis-app::sync_runtime`).

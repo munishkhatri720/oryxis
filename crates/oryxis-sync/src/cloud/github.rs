@@ -93,6 +93,9 @@ fn request_as(client: &Client, method: reqwest::Method, path: &str, bearer: &str
 #[derive(Deserialize)]
 struct Repo {
     default_branch: String,
+    /// Read as public when the answer does not say.
+    #[serde(default)]
+    private: bool,
 }
 
 #[derive(Deserialize)]
@@ -105,15 +108,24 @@ struct Object {
     sha: String,
 }
 
-/// The repository's default branch, or `NoAccess`.
-async fn default_branch(client: &Client, bearer: &str, repo: &str) -> Result<String, CloudError> {
+/// What GitHub says about the repository, or `NoAccess`.
+async fn describe(client: &Client, bearer: &str, repo: &str) -> Result<Repo, CloudError> {
     let response = request(client, reqwest::Method::GET, &format!("/repos/{repo}"), bearer).send().await.map_err(transport)?;
     match response.status() {
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN => return Err(CloudError::NoAccess),
         s if s.is_success() => {}
         _ => return Err(http::unexpected(response).await),
     }
-    Ok(http::json::<Repo>(response).await?.default_branch)
+    http::json::<Repo>(response).await
+}
+
+pub(crate) async fn repository(client: &Client, bearer: &str, repo: &str) -> Result<Repository, CloudError> {
+    let private = describe(client, bearer, repo).await?.private;
+    Ok(Repository { full_name: repo.to_owned(), private })
+}
+
+async fn default_branch(client: &Client, bearer: &str, repo: &str) -> Result<String, CloudError> {
+    Ok(describe(client, bearer, repo).await?.default_branch)
 }
 
 /// The branch head, `None` for an empty repository.

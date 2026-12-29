@@ -29,10 +29,12 @@ type Inbox = VecDeque<(Uuid, Vec<u8>)>;
 struct Relay {
     inboxes: Mutex<HashMap<Uuid, Inbox>>,
     tamper: Box<Tamper>,
+    /// How many frames it takes before it refuses one for its rate.
+    refuse_after: std::sync::atomic::AtomicI32,
 }
 
 async fn relay(tamper: impl Fn(SyncMessage) -> Vec<SyncMessage> + Send + Sync + 'static) -> String {
-    let state = Arc::new(Relay { inboxes: Mutex::default(), tamper: Box::new(tamper) });
+    let state = Arc::new(Relay { inboxes: Mutex::default(), tamper: Box::new(tamper), refuse_after: 3.into() });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let app = axum::Router::new().fallback(move |method: Method, uri: Uri, headers: HeaderMap, body: Bytes| {
@@ -50,6 +52,10 @@ impl Relay {
             return StatusCode::NO_CONTENT.into_response();
         };
         if method == Method::POST {
+            // Once in every run, so that every test here meets it.
+            if self.refuse_after.fetch_sub(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                return StatusCode::TOO_MANY_REQUESTS.into_response();
+            }
             let from = Uuid::parse_str(headers["X-Sender-Id"].to_str().unwrap()).unwrap();
             for msg in (self.tamper)(decode_message(&body).unwrap()) {
                 let frame = encode_message(&msg).unwrap()[4..].to_vec();
@@ -223,6 +229,39 @@ async fn a_changed_or_repeated_frame_is_not_taken() {
     b.vault.lock().unwrap().save_connection(&Connection::new("from-b", "10.0.0.2"), None).unwrap();
     assert!(!sync(&mut a).await);
     assert!(labels(&a).is_empty());
+}
+
+/// Both devices have their engine running, as real ones do: the answers
+/// reach the session that asked, not the inbox listener beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_running_engines_pair_and_sync() {
+    let url = relay(|msg| vec![msg]).await;
+    let (mut a, mut b) = (device("laptop", &url), device("desktop", &url));
+    a.start().unwrap();
+    b.start().unwrap();
+    let b_id = b.identity().device_id;
+    let code = b.handle().start_hosting_pairing();
+    a.handle().join_pairing_via_relay(b_id, &code).await.unwrap();
+    for (engine, label) in [(&a, "from a"), (&b, "from b")] {
+        engine.vault.lock().unwrap().save_connection(&Connection::new(label, "10.0.0.1"), None).unwrap();
+    }
+    // A direct route would hide what this is about.
+    for engine in [&a, &b] {
+        let vault = engine.vault.lock().unwrap();
+        for peer in vault.list_sync_peers().unwrap() {
+            vault.update_sync_peer_endpoint(&peer.peer_id, "0.0.0.0", 0).unwrap();
+        }
+    }
+    // Both at once: one of the two sessions gives way.
+    let (one, two) = (a.handle(), b.handle());
+    let _ = tokio::join!(one.sync_now(), two.sync_now());
+    for _ in 0..100 {
+        if labels(&a).len() == 2 && labels(&b).len() == 2 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("a has {:?}, b has {:?}", labels(&a), labels(&b));
 }
 
 /// Pairing itself over the relay, with and without the right code.

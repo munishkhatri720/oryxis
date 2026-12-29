@@ -710,6 +710,50 @@ async fn github_starts_an_empty_repository_and_keeps_a_linear_history() {
     assert_eq!(depth, 2, "the seed commit, then the snapshot with its signature");
 }
 
+/// The signature is blind to `sync_passwords`, so a backup made before it
+/// was turned on, or overwritten by a device that has it off, is told by
+/// what it lacks, and written again once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snapshot_without_its_passwords_is_written_again() {
+    let played = serve(Provider::GitHub).await;
+    let grant = fresh_grant();
+    let writes = || played.world.lock().unwrap().snapshot_writes;
+    let ours = vault_with(&[]);
+    ours.lock().unwrap().save_connection(&Connection::new("alpha", "10.0.0.1"), Some("hunter2")).unwrap();
+    round(&played, Provider::GitHub, &grant, &ours).await.unwrap();
+    let without = writes();
+    round(&played, Provider::GitHub, &grant, &ours).await.unwrap();
+    assert_eq!(writes(), without, "nothing to add while the setting is off");
+
+    ours.lock().unwrap().set_setting("sync_passwords", "true").unwrap();
+    round(&played, Provider::GitHub, &grant, &ours).await.unwrap();
+    assert_eq!(writes(), without + 1, "the passwords are missing: written again");
+    round(&played, Provider::GitHub, &grant, &ours).await.unwrap();
+    assert_eq!(writes(), without + 1, "and only once");
+
+    let restored = vault_with(&[]);
+    round(&played, Provider::GitHub, &grant, &restored).await.unwrap();
+    let restored = restored.lock().unwrap();
+    let host = restored.list_connections().unwrap().remove(0);
+    assert_eq!(restored.get_connection_password(&host.id).unwrap().as_deref(), Some("hunter2"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_passphrase_is_tried_before_joining() {
+    let played = serve(Provider::GitHub).await;
+    let grant = fresh_grant();
+    let app = app_for(Provider::GitHub, &played.base);
+    let noop = |_: &str| Ok(());
+    let auth = Auth { app: &app, grant: &grant, save: &noop };
+    let target = Target { place: place_for(Provider::GitHub), folder: FOLDER.into() };
+    assert_eq!(opens(&target, &auth, &SECRET).await, Ok(None), "nothing there yet");
+    round(&played, Provider::GitHub, &grant, &vault_with(&["alpha"])).await.unwrap();
+    assert_eq!(opens(&target, &auth, &SECRET).await, Ok(Some(true)));
+    assert_eq!(opens(&target, &auth, &[8u8; 32]).await, Ok(Some(false)));
+    assert!(repository(&auth, "me/vault").await.unwrap().private);
+    assert_eq!(repository(&auth, "me/other").await, Err(CloudError::NoAccess));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn accounts_and_repositories_are_read() {
     for provider in Provider::ALL {

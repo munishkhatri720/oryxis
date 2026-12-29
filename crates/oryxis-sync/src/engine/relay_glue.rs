@@ -4,6 +4,10 @@
 //! `RelayAuth`) before falling through to the regular sync session
 //! handler in `mod.rs::handle_sync_session`.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender, WeakUnboundedSender};
 use uuid::Uuid;
 
 use crate::{crypto, pake};
@@ -13,6 +17,160 @@ use crate::transport;
 
 use super::session::{handle_sync_session, relay_secret, Route};
 use super::{pairing, SyncEvent};
+
+/// The sessions this device opened over the relay, by peer, so that the
+/// inbox listener hands them their answers.
+///
+/// A device has ONE inbox and the relay gives each frame to one reader.
+/// While the listener runs it is that reader; a session polling the inbox
+/// beside it would lose about half of its answers to it.
+#[derive(Clone, Default)]
+pub(super) struct RelayRoutes(Arc<Mutex<Routes>>);
+
+#[derive(Default)]
+struct Routes {
+    listening: bool,
+    opened: HashMap<Uuid, UnboundedSender<SyncMessage>>,
+    /// The sync session each peer opened with this device last, `None`
+    /// until it is set up.
+    served: HashMap<Uuid, Option<WeakUnboundedSender<SyncMessage>>>,
+}
+
+impl Routes {
+    /// Whether a sync session `peer` opened is still running.
+    fn serving(&self, peer: &Uuid) -> bool {
+        match self.served.get(peer) {
+            None => false,
+            Some(None) => true,
+            Some(Some(session)) => session.upgrade().is_some_and(|session| !session.is_closed()),
+        }
+    }
+}
+
+/// Whether `msg` is the first of a session.
+pub(super) fn opens_session(msg: &SyncMessage) -> bool {
+    matches!(
+        msg,
+        SyncMessage::RelayHello { .. } | SyncMessage::PairingHello { .. } | SyncMessage::PairingRequest { .. }
+    )
+}
+
+/// What the listener does with a frame.
+pub(super) enum Routed {
+    /// It went to the session it answers, or needs no answer.
+    Taken,
+    /// It belongs to a session the sender opened.
+    Theirs(SyncMessage),
+}
+
+impl RelayRoutes {
+    fn lock(&self) -> MutexGuard<'_, Routes> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The inbox has a reader from now on, until the guard drops.
+    pub(super) fn listen(&self) -> Listening {
+        self.lock().listening = true;
+        Listening(self.clone())
+    }
+
+    /// Hand `msg` from `from` to the session opened with it, if any.
+    pub(super) fn route(&self, my_id: &Uuid, from: &Uuid, msg: SyncMessage) -> Routed {
+        let mut routes = self.lock();
+        let hello = matches!(msg, SyncMessage::RelayHello { .. });
+        let routed = Self::route_answer(&mut routes, my_id, from, msg);
+        if hello && matches!(routed, Routed::Theirs(_)) {
+            routes.served.insert(*from, None);
+        }
+        routed
+    }
+
+    /// The session set up for the sync `from` opened.
+    pub(super) fn serve(&self, from: Uuid, session: &UnboundedSender<SyncMessage>) {
+        if let Some(served) = self.lock().served.get_mut(&from) {
+            *served = Some(session.downgrade());
+        }
+    }
+
+    fn route_answer(routes: &mut Routes, my_id: &Uuid, from: &Uuid, msg: SyncMessage) -> Routed {
+        let Some(answers) = routes.opened.get(from) else { return Routed::Theirs(msg) };
+        match msg {
+            // Both opened a session at once, and frames of two sessions
+            // between the same two devices cannot be told apart. Both sides
+            // keep the one of the lower id; it syncs both ways anyway.
+            SyncMessage::RelayHello { .. } if my_id < from => Routed::Taken,
+            msg if opens_session(&msg) => {
+                routes.opened.remove(from);
+                Routed::Theirs(msg)
+            }
+            answer => match answers.send(answer) {
+                Ok(()) => Routed::Taken,
+                Err(e) => {
+                    routes.opened.remove(from);
+                    Routed::Theirs(e.0)
+                }
+            },
+        }
+    }
+
+    /// The transport of a session this device opens with `peer_id`. The
+    /// guard is kept for as long as the session. Waits for a sync the peer
+    /// opened to end, for the same reason that two do not start at once.
+    pub(super) async fn open(
+        &self,
+        client: crate::relay::RelayClient,
+        peer_id: Uuid,
+        my_id: Uuid,
+    ) -> (transport::SessionTransport, Option<Opened>) {
+        loop {
+            {
+                let mut routes = self.lock();
+                if !routes.listening {
+                    return (transport::SessionTransport::RelayClient { client, peer_id, my_id, seal: None }, None);
+                }
+                if !routes.serving(&peer_id) {
+                    let (tx, inbox) = unbounded_channel();
+                    let opened = Opened { routes: self.clone(), peer_id, tx: tx.downgrade() };
+                    routes.opened.insert(peer_id, tx);
+                    return (transport::SessionTransport::RelayServer { client, peer_id, inbox, seal: None }, Some(opened));
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+}
+
+/// See [`RelayRoutes::listen`].
+pub(super) struct Listening(RelayRoutes);
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        let mut routes = self.0.lock();
+        routes.listening = false;
+        routes.served.clear();
+        // Nobody answers them any more: end them now.
+        routes.opened.clear();
+    }
+}
+
+/// See [`RelayRoutes::open`].
+pub(super) struct Opened {
+    routes: RelayRoutes,
+    peer_id: Uuid,
+    /// Weak, so that taking the route away ends the session at once.
+    tx: WeakUnboundedSender<SyncMessage>,
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        let mut routes = self.routes.lock();
+        // A later session with the same peer keeps its place.
+        let Some(own) = self.tx.upgrade() else { return };
+        if routes.opened.get(&self.peer_id).is_some_and(|tx| tx.same_channel(&own)) {
+            routes.opened.remove(&self.peer_id);
+        }
+    }
+}
 
 /// Server-side dispatcher for a relay-inbound session. The listener
 /// in `start()` has already routed the very first frame from this

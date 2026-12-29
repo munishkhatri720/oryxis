@@ -23,15 +23,27 @@ bindgen = ["uniffi/cli"]
 oryxis-core = { workspace = true }
 oryxis-vault = { workspace = true }
 oryxis-ssh = { workspace = true }
+oryxis-sync = { workspace = true }
 uniffi = { version = "0.33", features = ["tokio"] }
 async-trait = "0.1"
 alacritty_terminal = { workspace = true }
 chrono = { workspace = true }
+rustls = { workspace = true }
+serde_json = { workspace = true }
+url = "2"
 tokio = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 uuid = { workspace = true }
 zeroize = { workspace = true }
 
+[target.'cfg(target_os = "android")'.dependencies]
+# The certificate check reqwest uses, set up in `android.rs`. Its Kotlin
+# half is copied into the app: keep both on one version.
+rustls-platform-verifier = "0.7"
+jni = { version = "0.22", default-features = false }
+
 [dev-dependencies]
+axum = "0.8"
+base64 = { workspace = true }
 tempfile = "3"

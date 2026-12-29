@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 use crate::prompts::secret;
 use crate::session::{self, CommandResult, SessionListener, TerminalSession};
-use crate::{dial, ConnectPrompts, MobileError};
+use crate::sync::Live;
+use crate::{dial, ConnectPrompts, MobileError, SyncListener};
 
 /// The ways of logging in the app offers. A host synced with another one
 /// shows as `Other` and keeps it.
@@ -67,6 +68,8 @@ pub struct HostDraft {
 #[derive(uniffi::Object)]
 pub struct MobileVault {
     store: Arc<Mutex<VaultStore>>,
+    pub(crate) live: Mutex<Option<Live>>,
+    pub(crate) listener: Mutex<Option<Arc<dyn SyncListener>>>,
 }
 
 impl MobileVault {
@@ -87,7 +90,11 @@ impl MobileVault {
     #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, MobileError> {
         let store = VaultStore::open(path)?;
-        Ok(Arc::new(Self { store: Arc::new(Mutex::new(store)) }))
+        Ok(Arc::new(Self {
+            store: Arc::new(Mutex::new(store)),
+            live: Mutex::default(),
+            listener: Mutex::default(),
+        }))
     }
 
     /// Whether a password was set, so the app asks for it or sets one up.
@@ -120,8 +127,10 @@ impl MobileVault {
         Ok(self.store().unlock(&password)?)
     }
 
+    /// Also ends the sync, whose handle has a key of its own.
     pub fn lock(&self) {
         self.store().lock();
+        self.stop_sync();
     }
 
     pub fn hosts(&self) -> Result<Vec<Host>, MobileError> {

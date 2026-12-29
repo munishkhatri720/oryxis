@@ -638,6 +638,28 @@ pub(crate) enum Wrote {
     Again,
 }
 
+async fn read(backend: Backend<'_>, folder: &str, client: &http::Client, auth: &Auth<'_>) -> Result<Remote, CloudError> {
+    auth.with_bearer(|bearer| async move {
+        match backend {
+            Backend::OneDrive => onedrive::read(client, &bearer, folder).await,
+            Backend::Dropbox => dropbox::read(client, &bearer, folder).await,
+            Backend::GitHub(repo) => github::read(client, &bearer, repo, folder).await,
+        }
+    })
+    .await
+}
+
+/// Whether `secret` opens the snapshot in `target`, `None` when there is
+/// none yet. Reads only: what a device asks before it joins a folder, so
+/// a mistyped passphrase is known before anything is stored.
+pub async fn opens(target: &Target, auth: &Auth<'_>, secret: &[u8; 32]) -> Result<Option<bool>, CloudError> {
+    let backend = Backend::of(auth.app.provider, &target.place)?;
+    check_folder(&target.folder)?;
+    let client = http::Client::new(auth.app)?;
+    let remote = read(backend, &target.folder, &client, auth).await?;
+    remote.snapshot.map(|blob| crate::snapshot_opens(&blob, secret).map_err(|e| CloudError::Sync(e.to_string()))).transpose()
+}
+
 /// One round: read, merge, and write back under a precondition when
 /// the vault holds something the remote does not. Returns how many
 /// records the remote snapshot carried.
@@ -656,33 +678,28 @@ pub async fn sync_round(
     let mut conflicts = 0;
     // `Again` advances without a conflict; bounded all the same.
     for _ in 0..WRITE_ATTEMPTS * 2 {
-        let remote = auth
-            .with_bearer(|bearer| {
-                let client = &client;
-                async move {
-                    match backend {
-                        Backend::OneDrive => onedrive::read(client, &bearer, folder).await,
-                        Backend::Dropbox => dropbox::read(client, &bearer, folder).await,
-                        Backend::GitHub(repo) => github::read(client, &bearer, repo, folder).await,
-                    }
-                }
-            })
-            .await?;
+        let remote = read(backend, folder, &client, auth).await?;
 
         let handle = Arc::clone(&vault);
         let blob = remote.snapshot.clone();
-        let (pulled, signature) = tokio::task::spawn_blocking(move || {
-            let pulled = match blob {
-                Some(blob) => crate::merge_snapshot(&handle, &blob, &secret).map_err(|e| CloudError::Sync(e.to_string()))?,
+        let (pulled, signature, complete) = tokio::task::spawn_blocking(move || {
+            let pulled = match &blob {
+                Some(blob) => crate::merge_snapshot(&handle, blob, &secret).map_err(|e| CloudError::Sync(e.to_string()))?,
                 None => 0,
             };
             let signature = crate::vault_signature(&handle).map_err(|e| CloudError::Sync(e.to_string()))?;
-            Ok::<_, CloudError>((pulled, signature))
+            // The signature is blind to a snapshot written without its
+            // passwords and keys; that one is replaced all the same.
+            let complete = match blob {
+                Some(blob) => !crate::snapshot_lacks_secrets(&handle, &blob, &secret).map_err(|e| CloudError::Sync(e.to_string()))?,
+                None => false,
+            };
+            Ok::<_, CloudError>((pulled, signature, complete))
         })
         .await
         .map_err(|e| CloudError::Sync(format!("join: {e}")))??;
 
-        if remote.snapshot.is_some() && remote.signature.as_deref() == Some(signature.as_str()) {
+        if complete && remote.signature.as_deref() == Some(signature.as_str()) {
             // The remote already describes exactly this vault.
             return Ok(pulled);
         }
@@ -742,6 +759,18 @@ pub async fn repositories(auth: &Auth<'_>) -> Result<Vec<Repository>, CloudError
     auth.with_bearer(|bearer| {
         let client = &client;
         async move { github::repositories(client, &bearer).await }
+    })
+    .await
+}
+
+/// The GitHub repository `name` (`owner/name`), or `NoAccess` when the
+/// grant does not reach it.
+pub async fn repository(auth: &Auth<'_>, name: &str) -> Result<Repository, CloudError> {
+    github::check_repo_name(name)?;
+    let client = http::Client::new(auth.app)?;
+    auth.with_bearer(|bearer| {
+        let client = &client;
+        async move { github::repository(client, &bearer, name).await }
     })
     .await
 }
