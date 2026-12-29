@@ -1,26 +1,15 @@
 package dev.oryxisandroid
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -56,6 +45,7 @@ data class ProtocolChoice(val protocol: HostProtocol, val mosh: MoshSettings, va
         host?.telnet ?: TelnetSettings(tls = false, anyCertificate = false),
     )
 
+    val hasMoshSettings get() = protocol == HostProtocol.MOSH && mosh != MoshSettings("", "", "")
     val port get() = usualPort(protocol, telnet).toString()
 }
 
@@ -75,20 +65,15 @@ fun ProtocolOptions(choice: ProtocolChoice, port: String, onPort: (String) -> Un
         if (it != null) change(choice.copy(protocol = it))
     }
     when (choice.protocol) {
-        HostProtocol.MOSH -> MoshOptions(choice.mosh) { onChange(choice.copy(mosh = it)) }
+        HostProtocol.MOSH -> Hint(stringResource(R.string.mosh_text))
         HostProtocol.TELNET -> TelnetOptions(choice.telnet) { change(choice.copy(telnet = it)) }
         HostProtocol.SSH, HostProtocol.OTHER -> {}
     }
 }
 
+/** What few hosts need, for the closed part of the form. */
 @Composable
-private fun MoshOptions(mosh: MoshSettings, onChange: (MoshSettings) -> Unit) {
-    Text(stringResource(R.string.mosh_text), style = MaterialTheme.typography.bodySmall)
-    var open by remember { mutableStateOf(mosh != MoshSettings("", "", "")) }
-    if (!open) {
-        TextButton({ open = true }) { Text(stringResource(R.string.mosh_more)) }
-        return
-    }
+fun MoshOptions(mosh: MoshSettings, onChange: (MoshSettings) -> Unit) {
     Field(stringResource(R.string.mosh_path), mosh.serverPath) { onChange(mosh.copy(serverPath = it)) }
     Field(stringResource(R.string.mosh_ports), mosh.portRange) { onChange(mosh.copy(portRange = it)) }
     Field(stringResource(R.string.mosh_command), mosh.command) { onChange(mosh.copy(command = it)) }
@@ -96,26 +81,12 @@ private fun MoshOptions(mosh: MoshSettings, onChange: (MoshSettings) -> Unit) {
 
 @Composable
 private fun TelnetOptions(telnet: TelnetSettings, onChange: (TelnetSettings) -> Unit) {
-    if (!telnet.tls) Warning(R.string.telnet_open)
+    if (!telnet.tls) Note(stringResource(R.string.telnet_open))
     Toggle(R.string.telnet_tls, telnet.tls) { onChange(TelnetSettings(tls = it, anyCertificate = false)) }
     if (telnet.tls) {
         Toggle(R.string.any_certificate, telnet.anyCertificate) { onChange(telnet.copy(anyCertificate = it)) }
-        if (telnet.anyCertificate) Warning(R.string.any_certificate_text)
+        if (telnet.anyCertificate) Note(stringResource(R.string.any_certificate_text))
     }
-}
-
-@Composable
-private fun Warning(text: Int) =
-    Text(stringResource(text), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-
-@Composable
-private fun Toggle(name: Int, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange),
-    Arrangement.spacedBy(16.dp),
-    Alignment.CenterVertically,
-) {
-    Text(stringResource(name), Modifier.weight(1f))
-    Switch(on, null)
 }
 
 /** Says that a Mosh shell waits for its network. */
@@ -136,8 +107,8 @@ fun QuietNotice(tab: Tab) {
     quiet?.let {
         Text(
             pluralStringResource(R.plurals.mosh_quiet, it, it),
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            color = Color(0xFFF2C74D),
+            Modifier.fillMaxWidth().padding(horizontal = Space.page, vertical = Space.small),
+            color = MaterialTheme.colorScheme.tertiary,
             style = MaterialTheme.typography.bodySmall,
         )
     }

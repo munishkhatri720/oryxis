@@ -9,7 +9,6 @@
     <string name="passwords_differ">The passwords are different</string>
     <string name="create">Create</string>
     <string name="unlock">Unlock</string>
-    <string name="lock">Lock</string>
     <string name="hosts">Hosts</string>
     <string name="address">Address</string>
     <string name="port">Port</string>
@@ -30,13 +29,12 @@
     <string name="login">Log in</string>
     <string name="login_for">Asked by the server while connecting to %1$s</string>
     <string name="submit">Submit</string>
-    <string name="no_hosts">No hosts yet. Tap + to add one.</string>
+    <string name="no_hosts">No hosts yet</string>
     <string name="remember">Unlock with your phone\'s screen lock next time</string>
     <string name="use_biometrics">Use your phone\'s screen lock</string>
     <string name="use_password">Use vault password</string>
     <string name="biometrics_changed">Your phone\'s screen lock changed. Unlock with your vault password.</string>
     <string name="search">Search</string>
-    <string name="open_sessions">Open sessions</string>
     <string name="add">Add</string>
     <string name="edit">Edit</string>
     <string name="close">Close</string>
@@ -58,10 +56,10 @@
     <string name="missing_host">Deleted host</string>
     <string name="delete_question">Delete %1$s?</string>
     <string name="delete_text">Devices you sync with will delete it too.</string>
-    <string name="keys">Keys</string>
+    <string name="keys">Keys and identities</string>
     <string name="identities">Identities</string>
     <string name="identities_hint">An identity is a login you can use on many hosts.</string>
-    <string name="no_keys">No keys yet.</string>
+    <string name="no_keys">No keys yet</string>
     <string name="new_identity">New identity</string>
     <string name="edit_identity">Edit identity</string>
     <string name="generate_key">Generate a key</string>
@@ -79,7 +77,7 @@
     <string name="copy_public_key">Copy public key</string>
     <string name="public_key_hint">Add this line to ~/.ssh/authorized_keys on your server.</string>
     <string name="snippets">Snippets</string>
-    <string name="no_snippets">No snippets yet. Save a command you run often.</string>
+    <string name="no_snippets">No snippets yet</string>
     <string name="new_snippet">New snippet</string>
     <string name="edit_snippet">Edit snippet</string>
     <string name="command">Command</string>
@@ -104,7 +102,7 @@
     <string name="known_servers_hint">Forget one and the next connection asks about its key again.</string>
     <string name="forget">Forget</string>
     <string name="about">About</string>
-    <string name="about_text">Version %1$s. An unofficial client for Oryxis vaults, free software under AGPL-3.0. Source: %2$s</string>
+    <string name="about_text">Version %1$s. An unofficial client for Oryxis vaults, free software under AGPL-3.0.</string>
     <string name="connecting">Connecting to %1$s…</string>
     <string name="session_ended">Session ended</string>
     <string name="reconnect">Reconnect</string>
@@ -252,7 +250,6 @@
     <string name="hide_hidden">Hide hidden files</string>
     <string name="upload_files">Upload files</string>
     <string name="new_folder">New folder</string>
-    <string name="parent_folder">Up one folder</string>
     <string name="empty_folder">This folder is empty</string>
     <string name="only_hidden">Only hidden files here</string>
     <string name="not_a_folder">This link leads to a file, not a folder</string>
@@ -312,8 +309,8 @@
     <string name="exists_there">There is a file with this name already</string>
     <string name="retry">Retry</string>
     <string name="replace">Replace</string>
-    <string name="forwards">Forwarding</string>
-    <string name="no_forwards">No port forwards yet. One lets this phone use a service that only your server can reach.</string>
+    <string name="forwards">Port forwarding</string>
+    <string name="no_forwards">No port forwards yet</string>
     <string name="forward_local">Phone port %1$d → %2$s, through %3$s</string>
     <string name="forward_remote">%1$s port %2$d → %3$s, through this phone</string>
     <string name="forward_dynamic">SOCKS proxy on port %1$d, through %2$s</string>
@@ -336,12 +333,62 @@
     <string name="open_on_network">Everyone on the same network as this phone can use this port.</string>
     <string name="open_on_server">Everyone who can reach the server can use this port, if the server allows it.</string>
 
+    <!-- The look of the app. -->
+    <string name="sessions">Sessions</string>
+    <string name="lock_the_app">Lock now</string>
+    <string name="is_open">Open</string>
+    <string name="is_closed">Closed</string>
+    <string name="advanced">Advanced</string>
+    <string name="add_host">Add a host</string>
+    <string name="no_hosts_text">A host is a server you connect to. Its login stays in your vault, encrypted.</string>
+    <string name="nothing_found">Nothing found</string>
+    <string name="nothing_found_text">No host has this in its name, address, user or group.</string>
+    <string name="clear_search">Clear the search</string>
+    <string name="connected">Connected</string>
+    <string name="back_to_shell">Back to the open shell</string>
+    <string name="duplicate">Duplicate</string>
+    <string name="copy_of">%1$s (copy)</string>
+    <string name="password_not_copied">The saved password is not copied. Type it again if this host uses it.</string>
+    <string name="server">Server</string>
+    <string name="bad_port">A port is a number from 1 to 65535.</string>
+    <string name="shells">Shells</string>
+    <string name="no_sessions">Nothing is open</string>
+    <string name="no_sessions_text">Shells and file browsers stay here while they are open, also when you use another app.</string>
+    <string name="choose_host">Choose a host</string>
+    <string name="new_shell">New shell on this host</string>
+    <string name="ssh_keys">SSH keys</string>
+    <string name="no_keys_text">A key logs in without a password. Generate one here, or import one you have.</string>
+    <string name="no_snippets_text">Save a command you run often, and send it to any shell with a tap.</string>
+    <string name="no_forwards_text">One lets this phone use a service that only your server can reach.</string>
+    <string name="ports">Ports</string>
+    <string name="part_security">Security</string>
+    <string name="part_backup">Backup and sync</string>
+    <string name="part_appearance">Appearance</string>
+    <string name="part_data">Data</string>
+    <string name="chosen">Chosen</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="source_code">Source code</string>
+    <string name="no_servers">No trusted servers</string>
+    <string name="no_servers_text">The key of a server is kept here once you trust it, and compared on every connection.</string>
+    <string name="paired_devices">Paired devices</string>
+    <string name="nearby_devices">Nearby</string>
+    <string name="this_phone">This phone</string>
+    <string name="relay">Relay</string>
+    <string name="the_backup">Your backup</string>
+    <string name="top_folder">Top folder</string>
+    <plurals name="transfers_going">
+        <item quantity="one">%1$d on its way</item>
+        <item quantity="other">%1$d on their way</item>
+    </plurals>
+
     <!-- Mosh and Telnet. -->
     <string name="protocol">Protocol</string>
     <string name="protocol_mosh">Mosh: stays through network changes</string>
     <string name="protocol_telnet">Telnet: for old devices</string>
-    <string name="mosh_text">Logs in with SSH, then goes on over UDP. The shell stays when the phone sleeps or changes between Wi-Fi and mobile data. The host needs the package \"mosh\", and its firewall must let UDP ports 60000 to 61000 through. The phone has to reach the host directly for that, also when the login goes through a jump host.</string>
-    <string name="mosh_more">More Mosh settings</string>
+    <string name="mosh_text">The shell stays when the phone sleeps or changes between Wi-Fi and mobile data. The host needs the package \"mosh\", and must be reachable over UDP, usually on port 60001, also when the login goes through a jump host.</string>
     <string name="mosh_path">Path of mosh-server (optional)</string>
     <string name="mosh_ports">UDP ports, like 60000:60010 (optional)</string>
     <string name="mosh_command">Command instead of the shell (optional)</string>

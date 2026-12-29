@@ -7,7 +7,7 @@ through `crates/oryxis-mobile` (UniFFI). Not an official Oryxis release.
 **State:** hosts with groups, search, jump hosts, keys, identities and
 snippets; a terminal with tabs, an extra key row, selection and pinch zoom;
 shells that stay open in the background; unlock by fingerprint, face or phone PIN and
-automatic locking; an encrypted backup in a private GitHub repository, Google
+automatic locking; a dark and a light theme; an encrypted backup in a private GitHub repository, Google
 Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sync with other devices, over the
 local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and

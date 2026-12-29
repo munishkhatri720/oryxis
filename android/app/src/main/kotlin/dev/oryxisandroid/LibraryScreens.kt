@@ -4,20 +4,18 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -47,26 +45,39 @@ import java.io.IOException
 @Composable
 fun Keys(ui: UiState, model: AppModel) {
     var shown by remember { mutableStateOf<Key?>(null) }
-    LazyColumn {
-        if (ui.library.keys.isEmpty()) item { Text(stringResource(R.string.no_keys), Modifier.padding(16.dp)) }
-        items(ui.library.keys, key = { it.id }) { key ->
-            ListItem(
-                headlineContent = { Text(key.label) },
-                supportingContent = {
-                    Text(if (key.hasPrivate) key.algorithm else stringResource(R.string.public_only))
-                },
-                modifier = Modifier.clickable { shown = key },
-            )
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.button)) {
+        if (ui.library.keys.isEmpty()) {
+            item {
+                val generate = stringResource(R.string.generate_key)
+                EmptyState(R.string.no_keys, R.string.no_keys_text, generate, { model.show(Page.GenerateKey) }) {
+                    Picture(R.drawable.ic_key)
+                }
+            }
+        } else {
+            label { stringResource(R.string.ssh_keys) }
         }
-        header { stringResource(R.string.identities) }
+        rows(ui.library.keys, { it.id }) { key, shape ->
+            ItemRow(key.label, shape, { IconTile(R.drawable.ic_key) }, onClick = { shown = key }) {
+                Text(if (key.hasPrivate) key.algorithm else stringResource(R.string.public_only))
+                Text(
+                    key.fingerprint, maxLines = 1, overflow = TextOverflow.Ellipsis, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        label { stringResource(R.string.identities) }
         if (ui.library.identities.isEmpty()) {
-            item { Text(stringResource(R.string.identities_hint), Modifier.padding(16.dp)) }
+            item {
+                Quiet {
+                    Text(stringResource(R.string.identities_hint), Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+                }
+            }
         }
-        items(ui.library.identities, key = { it.id }) { identity ->
-            ListItem(
-                headlineContent = { Text(identity.label) },
-                supportingContent = identity.username?.let { { Text(it) } },
-                modifier = Modifier.clickable { model.show(Page.EditIdentity(identity)) },
+        rows(ui.library.identities, { it.id }) { identity, shape ->
+            ItemRow(
+                identity.label, shape, { IconTile(R.drawable.ic_identity) },
+                onClick = { model.show(Page.EditIdentity(identity)) },
+                detail = identity.username?.let { { Text(it) } },
             )
         }
     }
@@ -81,6 +92,7 @@ fun Keys(ui: UiState, model: AppModel) {
 @Composable
 private fun KeyDialog(key: Key, onClose: () -> Unit, onCopy: (String) -> Unit, onDelete: () -> Unit) = AlertDialog(
     onDismissRequest = onClose,
+    icon = { Glyph(R.drawable.ic_key) },
     title = { Text(key.label) },
     text = {
         Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
@@ -112,12 +124,12 @@ fun KeyChoice(key: String?, ui: UiState, model: AppModel, onAdd: (Page) -> Unit,
     ) { onChoose(it?.id) }
     if (chosen == null) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton({ onAdd(Page.ImportKey) }) { Text(stringResource(R.string.import_key)) }
-            OutlinedButton({ onAdd(Page.GenerateKey) }) { Text(stringResource(R.string.generate_key)) }
+            SideButton(R.string.generate_key, R.drawable.ic_add) { onAdd(Page.GenerateKey) }
+            SideButton(R.string.import_key, R.drawable.ic_file) { onAdd(Page.ImportKey) }
         }
     } else {
-        Text(stringResource(R.string.key_on_server), style = MaterialTheme.typography.bodySmall)
-        TextButton({ model.copy(chosen.publicKey) }) { Text(stringResource(R.string.copy_public_key)) }
+        Hint(stringResource(R.string.key_on_server))
+        SideButton(R.string.copy_public_key, R.drawable.ic_copy) { model.copy(chosen.publicKey) }
     }
 }
 
@@ -145,8 +157,10 @@ fun GenerateKey(ui: UiState, model: AppModel, onBack: () -> Unit, onMade: ((Stri
         R.string.generate_key, ui, onBack, stringResource(R.string.generate), name.isNotBlank(),
         { model.generateKey(name, kind, onMade) },
     ) {
-        Field(stringResource(R.string.name), name) { name = it }
-        Choice(stringResource(R.string.key), kind, names.keys.toList(), names::getValue) { if (it != null) kind = it }
+        FormSection {
+            Field(stringResource(R.string.name), name) { name = it }
+            Choice(stringResource(R.string.key), kind, names.keys.toList(), names::getValue) { if (it != null) kind = it }
+        }
     }
 }
 
@@ -171,14 +185,16 @@ fun ImportKey(ui: UiState, model: AppModel, onBack: () -> Unit, onMade: ((String
         R.string.import_key, ui, onBack, stringResource(R.string.import_action), name.isNotBlank() && text.isNotBlank(),
         { model.importKey(name, text, passphrase.ifEmpty { null }, onMade) },
     ) {
-        Field(stringResource(R.string.name), name) { name = it }
-        OutlinedButton({
-            model.leavingBriefly = true
-            picker.launch(arrayOf("*/*"))
-        }) { Text(stringResource(R.string.choose_file)) }
-        if (unreadable) Text(stringResource(R.string.file_unreadable))
-        CodeField(stringResource(R.string.key_text), text) { text = it }
-        Field(stringResource(R.string.passphrase), passphrase, secret = true) { passphrase = it }
+        FormSection {
+            Field(stringResource(R.string.name), name) { name = it }
+            SideButton(R.string.choose_file, R.drawable.ic_file) {
+                model.leavingBriefly = true
+                picker.launch(arrayOf("*/*"))
+            }
+            if (unreadable) Note(stringResource(R.string.file_unreadable), isError = true)
+            CodeField(stringResource(R.string.key_text), text) { text = it }
+            Field(stringResource(R.string.passphrase), passphrase, secret = true) { passphrase = it }
+        }
     }
 }
 
@@ -230,33 +246,39 @@ fun EditIdentity(identity: Identity?, ui: UiState, model: AppModel, onBack: () -
             model.save(IdentityDraft(identity?.id, label, username, changed, key))
         },
     ) {
-        Text(stringResource(R.string.identities_hint))
-        Field(stringResource(R.string.name), label) { label = it }
-        Field(stringResource(R.string.username), username) { username = it }
-        Field(
-            stringResource(if (hasPassword) R.string.saved_password else R.string.password), password, secret = true,
-        ) { password = it }
-        if (hasPassword) TextButton({ hasPassword = false }) { Text(stringResource(R.string.forget_password)) }
-        KeyChoice(key, ui, model, { addingKey = it }) { key = it }
+        FormSection {
+            Field(stringResource(R.string.name), label, help = stringResource(R.string.identities_hint)) { label = it }
+        }
+        FormSection(R.string.login) {
+            Field(stringResource(R.string.username), username) { username = it }
+            Field(
+                stringResource(if (hasPassword) R.string.saved_password else R.string.password), password, secret = true,
+            ) { password = it }
+            if (hasPassword) TextButton({ hasPassword = false }) { Text(stringResource(R.string.forget_password)) }
+            KeyChoice(key, ui, model, { addingKey = it }) { key = it }
+        }
         if (identity != null) DeleteButton(identity.label, !ui.busy) { model.delete(identity) }
     }
 }
 
 @Composable
-fun Snippets(ui: UiState, model: AppModel) = LazyColumn {
-    if (ui.library.snippets.isEmpty()) {
-        item { Text(stringResource(R.string.no_snippets), Modifier.padding(16.dp)) }
+fun Snippets(ui: UiState, model: AppModel) =
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = Space.small, bottom = Space.button)) {
+        if (ui.library.snippets.isEmpty()) {
+            item {
+                val add = stringResource(R.string.new_snippet)
+                EmptyState(R.string.no_snippets, R.string.no_snippets_text, add, { model.show(Page.EditSnippet(null)) }) {
+                    Picture(R.drawable.ic_snippet)
+                }
+            }
+        }
+        rows(ui.library.snippets, { it.id }) { snippet, shape ->
+            ItemRow(
+                snippet.label, shape, { IconTile(R.drawable.ic_snippet) }, enabled = snippet.simple,
+                onClick = { model.show(Page.EditSnippet(snippet)) },
+            ) { if (snippet.simple) CommandLine(snippet) else Text(stringResource(R.string.several_steps)) }
+        }
     }
-    items(ui.library.snippets, key = { it.id }) { snippet ->
-        ListItem(
-            headlineContent = { Text(snippet.label) },
-            supportingContent = {
-                if (snippet.simple) CommandLine(snippet) else Text(stringResource(R.string.several_steps))
-            },
-            modifier = Modifier.clickable(enabled = snippet.simple) { model.show(Page.EditSnippet(snippet)) },
-        )
-    }
-}
 
 @Composable
 fun CommandLine(snippet: Snippet) = Text(
@@ -275,8 +297,10 @@ fun EditSnippet(snippet: Snippet?, ui: UiState, model: AppModel, onBack: () -> U
         ui, onBack, stringResource(R.string.save), label.isNotBlank() && command.isNotBlank(),
         { model.save(SnippetDraft(snippet?.id, label, command)) },
     ) {
-        Field(stringResource(R.string.name), label) { label = it }
-        CodeField(stringResource(R.string.command), command) { command = it }
+        FormSection {
+            Field(stringResource(R.string.name), label) { label = it }
+            CodeField(stringResource(R.string.command), command) { command = it }
+        }
         if (snippet != null) DeleteButton(snippet.label, !ui.busy) { model.delete(snippet) }
     }
 }
