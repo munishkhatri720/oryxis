@@ -1,10 +1,16 @@
 package dev.oryxisandroid
 
+import android.app.Activity
+import android.content.ContentProvider
+import android.content.ContentValues
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
+import android.os.Bundle
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +23,9 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -26,30 +35,36 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.os.BundleCompat
 import androidx.core.view.children
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.file.Files
+import java.time.Duration
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.oryxis_mobile.BackupAccount
+import uniffi.oryxis_mobile.FileKind
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
+import uniffi.oryxis_mobile.RemoteFile
 import uniffi.oryxis_mobile.TerminalKey
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.net.ServerSocket
-import java.net.Socket
-import java.time.Duration
 
 /** The whole app, with the real engine, against a real SSH server. */
 @RunWith(RobolectricTestRunner::class)
@@ -250,7 +265,7 @@ class AppTest {
             type("Address", "127.0.0.1")
             type("Name", "Test box")
             type("Username", server.user)
-            app.onNodeWithText("Key").performScrollTo().performClick()
+            app.onNodeWithText("SSH key").performScrollTo().performClick()
             app.waitForIdle()
             tap("phone")
             type("Group (Work / Web)", "Work / Web")
@@ -398,7 +413,7 @@ class AppTest {
         val saved = ByteArrayOutputStream()
         val place = Uri.parse("content://test/saved")
         resolver.registerOutputStreamSupplier(place) { saved }
-        app.runOnUiThread { browser.download(browser.directory.value.files.first { it.name == "notes.txt" }, place) }
+        app.runOnUiThread { browser.download(far.path, browser.directory.value.files.first { it.name == "notes.txt" }, place) }
         waitFor("the download") { browser.transfers.value.last().status.value == Transfer.Status.Done }
         assertEquals("from the server", saved.toString())
         assertTrue(Browser.transferFolder(app.activity.application).list()!!.isEmpty())
@@ -416,6 +431,136 @@ class AppTest {
 
         app.onNodeWithContentDescription("Disconnect").performClick()
         waitFor("no browser") { model.ui.value.browsers.isEmpty() && model.ui.value.page == null }
+    }
+
+    /** A folder the person picks, on this computer. */
+    class Documents : ContentProvider() {
+        override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
+            check(method == "android:createDocument") { method }
+            val above = DocumentsContract.getDocumentId(BundleCompat.getParcelable(extras!!, "uri", Uri::class.java))
+            val file = File(above, extras.getString("_display_name")!!)
+            if (extras.getString("mime_type") == DocumentsContract.Document.MIME_TYPE_DIR) check(file.mkdir())
+            val uri = DocumentsContract.buildDocumentUriUsingTree(tree(File(above)), file.path)
+            shadowOf(context!!.contentResolver).registerOutputStreamSupplier(uri) { file.outputStream() }
+            return Bundle().apply { putParcelable("uri", uri) }
+        }
+
+        override fun onCreate() = true
+        override fun query(u: Uri, p: Array<String>?, s: String?, a: Array<String>?, o: String?) = null
+        override fun getType(uri: Uri) = null
+        override fun insert(uri: Uri, values: ContentValues?) = null
+        override fun delete(uri: Uri, s: String?, a: Array<String>?) = 0
+        override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<String>?) = 0
+
+        companion object {
+            fun tree(folder: File): Uri = DocumentsContract.buildTreeDocumentUri("test.documents", folder.path)
+        }
+    }
+
+    @Test
+    fun severalFilesAndFoldersAreDownloaded() = withHost {
+        Robolectric.setupContentProvider(Documents::class.java, "test.documents")
+        val far = files.newFolder("far")
+        far.resolve("notes.txt").writeText("from the server")
+        far.resolve("left alone.txt").writeText("")
+        far.resolve("site/images").mkdirs()
+        far.resolve("site/empty").mkdir()
+        far.resolve("site/index.html").writeText("<html>")
+        far.resolve("site/images/a.png").writeText("a picture")
+        // Round in circles, to nothing, and to a file.
+        Files.createSymbolicLink(far.resolve("site/images/up").toPath(), far.resolve("site").toPath())
+        Files.createSymbolicLink(far.resolve("site/broken").toPath(), far.resolve("nowhere").toPath())
+        Files.createSymbolicLink(far.resolve("site/link.txt").toPath(), far.resolve("notes.txt").toPath())
+        app.onNodeWithContentDescription("Files").performClick()
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        val browser = model.ui.value.browsers.single()
+        waitFor("the files") { browser.directory.value.path.isNotEmpty() && !browser.directory.value.busy }
+        app.runOnUiThread { browser.open(far.path) }
+        waitFor("the folder") { browser.directory.value.path == far.path && !browser.directory.value.busy }
+
+        app.onNodeWithText("site").performTouchInput { longClick() }
+        tap("notes.txt")
+        app.onNodeWithText("2 selected").assertExists()
+        picture("14-selected")
+        app.onNodeWithContentDescription("Download").performClick()
+        app.onNodeWithText("2 selected").assertDoesNotExist()
+        // The system's picker was asked for a folder; here is its answer.
+        val near = files.newFolder("near")
+        val asked = shadowOf(app.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE, asked.intent.action)
+        app.runOnUiThread {
+            shadowOf(app.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(Documents.tree(near)))
+        }
+        waitFor("the downloads") {
+            val transfers = browser.transfers.value
+            (transfers.map { it.status.value }.filterIsInstance<Transfer.Status.Failed>().firstOrNull())
+                ?.let { error("failed: $it") }
+            transfers.size == 2 && transfers.all { it.status.value == Transfer.Status.Done }
+        }
+        val arrived = near.walkTopDown().filter { it != near }.map { it.relativeTo(near).path }.toSortedSet()
+        assertEquals(
+            sortedSetOf("notes.txt", "site", "site/empty", "site/images", "site/images/a.png", "site/index.html", "site/link.txt"),
+            arrived,
+        )
+        assertEquals("a picture", near.resolve("site/images/a.png").readText())
+        assertEquals("from the server", near.resolve("site/link.txt").readText())
+        assertTrue(Browser.transferFolder(app.activity.application).list()!!.isEmpty())
+
+        // What cannot be read is told of, and does not keep the rest.
+        val odd = files.newFolder("odd")
+        check(ProcessBuilder("mkfifo", odd.resolve("a pipe").path).start().waitFor() == 0)
+        odd.resolve("b.txt").writeText("b")
+        val folder = RemoteFile("odd", FileKind.DIRECTORY, 0u, null, null)
+        app.runOnUiThread { browser.download(files.root.path, listOf(folder), Documents.tree(near)) }
+        waitFor("the end") { browser.transfers.value.last().status.value is Transfer.Status.Failed }
+        assertTrue("$browser", (browser.transfers.value.last().status.value as Transfer.Status.Failed).error.contains("a pipe"))
+        assertEquals("b", near.resolve("odd/b.txt").readText())
+        picture("14-transfers")
+
+        app.onNodeWithText("site").performTouchInput { longClick() }
+        tap("notes.txt")
+        app.onNodeWithContentDescription("Delete").performClick()
+        app.onNodeWithText("Delete 2 items?").assertExists()
+        tap("Delete")
+        app.onNodeWithText("2 selected").assertDoesNotExist()
+        waitFor("the deletion") { far.list()!!.toList() == listOf("left alone.txt") && !browser.directory.value.busy }
+        assertEquals(null, browser.directory.value.error)
+    }
+
+    @Test
+    fun aKeyIsMadeWhileAddingAHost() {
+        createVaultWithoutBackup()
+        app.onNodeWithContentDescription("Add").performClick()
+        type("Address", "example.org")
+        type("Username", "ubuntu")
+        app.onNodeWithText("Generate a key").performScrollTo().performClick()
+        type("Name", "phone")
+        tap("Generate")
+        waitFor("the form with the key") { model.ui.value.library.keys.size == 1 && !model.ui.value.busy }
+        app.onNodeWithText("example.org").assertExists()
+        app.onNodeWithText("Copy public key").performScrollTo()
+        picture("13-host-key")
+        app.onNodeWithText("Save").performClick()
+        waitFor("the host") { model.ui.value.library.hosts.size == 1 && model.ui.value.page == null }
+        val host = model.ui.value.library.hosts.single()
+        assertEquals(model.ui.value.library.keys.single().id, host.keyId)
+        // By the user name, before it was ever reached.
+        assertEquals("ubuntu", host.brand?.icon)
+        picture("13-hosts")
+    }
+
+    @Test
+    fun everyIconOfTheDesktopIsRead() {
+        val names = app.activity.assets.list("brand")!!
+        assertTrue(names.size > 50)
+        for (name in names) assertNotNull(name, brandIcon(app.activity, name.removeSuffix(".svg")))
+        assertEquals("a1 1 0 0 0 -.4 -.5 a1.4 1.4 0 0 1 2 3 z", spellOutArcs("a1 1 0 00-.4-.5 1.4 1.4 0 012 3z"))
+        val tux = brandIcon(app.activity, "linux")!!.root.first() as VectorPath
+        val end = PathParser().addPathNodes(tux.pathData).toPath().getBounds()
+        // A browser says 2.11, 0, 21.89, 24. An arc is a curve near it here.
+        val real = listOf(2.11f, 0f, 21.89f, 24f)
+        listOf(end.left, end.top, end.right, end.bottom).zip(real).forEach { (a, b) -> assertEquals("$end", b, a, 0.2f) }
     }
 
     @Test

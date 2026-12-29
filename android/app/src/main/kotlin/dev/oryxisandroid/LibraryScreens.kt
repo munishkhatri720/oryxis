@@ -116,7 +116,7 @@ fun KeyChoice(key: String?, ui: UiState, model: AppModel, onAdd: (Page) -> Unit,
             OutlinedButton({ onAdd(Page.GenerateKey) }) { Text(stringResource(R.string.generate_key)) }
         }
     } else {
-        Text(stringResource(R.string.public_key_hint), style = MaterialTheme.typography.bodySmall)
+        Text(stringResource(R.string.key_on_server), style = MaterialTheme.typography.bodySmall)
         TextButton({ model.copy(chosen.publicKey) }) { Text(stringResource(R.string.copy_public_key)) }
     }
 }

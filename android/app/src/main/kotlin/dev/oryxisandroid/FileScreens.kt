@@ -62,10 +62,11 @@ import uniffi.oryxis_mobile.RemoteFile
 
 /** What a dialog is open for. */
 private sealed interface Asking {
-    data class Rename(val file: RemoteFile) : Asking
-    data class Mode(val file: RemoteFile) : Asking
-    data class Delete(val files: List<RemoteFile>) : Asking
-    data object NewDirectory : Asking
+    // With the directory it is about: another may be shown by the answer.
+    data class Rename(val path: String, val file: RemoteFile) : Asking
+    data class Mode(val path: String, val file: RemoteFile) : Asking
+    data class Delete(val path: String, val files: List<RemoteFile>) : Asking
+    data class NewDirectory(val path: String) : Asking
     data object GoTo : Asking
 }
 
@@ -85,11 +86,11 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
         names = files
         selecting = true
     }
-    val download = rememberDownload(browser, model)
+    val download = rememberDownload(directory.path, browser, model)
 
     BackHandler {
         when {
-            selecting -> {
+            open && selecting -> {
                 selecting = false
                 names = emptySet()
             }
@@ -112,7 +113,7 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
                         selecting = false
                         names = emptySet()
                     },
-                    onDelete = { asking = Asking.Delete(selected) },
+                    onDelete = { asking = Asking.Delete(directory.path, selected) },
                 )
                 return@Scaffold
             }
@@ -132,7 +133,7 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
                 },
             )
         },
-        floatingActionButton = { if (open && !selecting) AddMenu(browser, model) { asking = Asking.NewDirectory } },
+        floatingActionButton = { if (open && !selecting) AddMenu(browser, model) { asking = Asking.NewDirectory(directory.path) } },
         bottomBar = { Transfers(browser) },
     ) { insets ->
         Column(Modifier.padding(insets).fillMaxSize()) {
@@ -162,7 +163,12 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
             }
         }
     }
-    asking?.let { Ask(it, browser, directory.path) { asking = null } }
+    asking?.let {
+        Ask(it, browser, directory.path, onDeleted = {
+            selecting = false
+            names = emptySet()
+        }) { asking = null }
+    }
 }
 
 @Composable
@@ -235,18 +241,19 @@ private fun SelectionTop(
 /** Asks where to, and starts: one file goes anywhere the person names, the
  *  rest into a folder they pick. */
 @Composable
-private fun rememberDownload(browser: Browser, model: AppModel): (List<RemoteFile>) -> Unit {
-    var wanted by remember { mutableStateOf(emptyList<RemoteFile>()) }
+private fun rememberDownload(path: String, browser: Browser, model: AppModel): (List<RemoteFile>) -> Unit {
     val picker = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
     ) { place ->
-        if (place != null) wanted.firstOrNull()?.let { browser.download(it, place) }
+        val (path, files) = browser.wanted ?: return@rememberLauncherForActivityResult
+        if (place != null) browser.download(path, files.first(), place)
     }
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { tree ->
-        if (tree != null) browser.download(wanted, tree)
+        val (path, files) = browser.wanted ?: return@rememberLauncherForActivityResult
+        if (tree != null) browser.download(path, files, tree)
     }
     return { files ->
-        wanted = files
+        browser.wanted = path to files
         model.leavingBriefly = true
         val one = files.singleOrNull()?.takeIf { it.kind == FileKind.FILE }
         if (one != null) picker.launch(one.name) else folderPicker.launch(null)
@@ -287,7 +294,7 @@ private fun DirectoryList(
         // A server may list a name twice, so the name is no key.
         items(files) { file ->
             FileRow(
-                file, selected?.contains(file.name), { browser.open(join(directory.path, file.name)) },
+                directory.path, file, selected?.contains(file.name), { browser.open(join(directory.path, file.name)) },
                 { onSelect(if (selected != null && file.name in selected) selected - file.name else selected.orEmpty() + file.name) },
                 onAsk,
             ) { onDownload(file) }
@@ -301,6 +308,7 @@ private fun DirectoryList(
 
 @Composable
 private fun FileRow(
+    path: String,
     file: RemoteFile,
     /** `null` while nothing is being selected. */
     selected: Boolean?,
@@ -345,12 +353,12 @@ private fun FileRow(
                     }
                     if (file.kind != FileKind.OTHER) item(R.string.download, onDownload)
                     item(R.string.select, onSelect)
-                    item(R.string.rename) { onAsk(Asking.Rename(file)) }
+                    item(R.string.rename) { onAsk(Asking.Rename(path, file)) }
                     // A link has no mode of its own: this would change the file behind it.
                     if (file.mode != null && file.kind != FileKind.LINK) {
-                        item(R.string.permissions) { onAsk(Asking.Mode(file)) }
+                        item(R.string.permissions) { onAsk(Asking.Mode(path, file)) }
                     }
-                    item(R.string.delete) { onAsk(Asking.Delete(listOf(file))) }
+                    item(R.string.delete) { onAsk(Asking.Delete(path, listOf(file))) }
                 }
             }
         },
@@ -373,19 +381,19 @@ fun modeText(mode: UInt) = buildString {
 }
 
 @Composable
-private fun Ask(asking: Asking, browser: Browser, path: String, onClose: () -> Unit) {
+private fun Ask(asking: Asking, browser: Browser, path: String, onDeleted: () -> Unit, onClose: () -> Unit) {
     val name = { it: String -> it.isNotBlank() && '/' !in it && it != "." && it != ".." }
     when (asking) {
         is Asking.Rename -> TextDialog(R.string.rename, R.string.name, asking.file.name, name, onClose) {
-            browser.rename(asking.file, it)
+            browser.rename(asking.path, asking.file, it)
         }
-        Asking.NewDirectory ->
-            TextDialog(R.string.new_folder, R.string.name, "", name, onClose) { browser.makeDirectory(it) }
+        is Asking.NewDirectory ->
+            TextDialog(R.string.new_folder, R.string.name, "", name, onClose) { browser.makeDirectory(asking.path, it) }
         Asking.GoTo ->
             TextDialog(R.string.go_to_folder, R.string.folder, path, { it.startsWith('/') }, onClose) {
                 browser.open(it.trimEnd('/').ifEmpty { "/" })
             }
-        is Asking.Mode -> ModeDialog(asking.file, onClose) { browser.setMode(asking.file, it) }
+        is Asking.Mode -> ModeDialog(asking.file, onClose) { browser.setMode(asking.path, asking.file, it) }
         is Asking.Delete -> AlertDialog(
             onDismissRequest = onClose,
             title = {
@@ -411,7 +419,8 @@ private fun Ask(asking: Asking, browser: Browser, path: String, onClose: () -> U
             confirmButton = {
                 TextButton({
                     onClose()
-                    browser.delete(asking.files)
+                    browser.delete(asking.path, asking.files)
+                    onDeleted()
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClose) { Text(stringResource(R.string.cancel)) } },

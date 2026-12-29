@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use oryxis_ssh::SshSession;
-use oryxis_vault::VaultStore;
+use oryxis_vault::{VaultError, VaultStore};
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use crate::dial::DialPlan;
 use crate::terminal::{clamp_size, KeyModifiers, Requests, ScreenFrame, Terminal, TerminalKey};
@@ -13,6 +14,8 @@ use crate::{prompts, ConnectPrompts, MobileError};
 /// CHOSEN: long enough for a slow command, short enough that a wedged
 /// host gives the screen back.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// CHOSEN: a host that takes longer to tell its system is asked next time.
+const PROBE: Duration = Duration::from_secs(15);
 
 /// Implemented by the app. Called from a background thread.
 #[uniffi::export(with_foreign)]
@@ -190,6 +193,15 @@ async fn dial(
         .await?)
 }
 
+/// `false` when the host was deleted, or leads to another machine by now.
+fn note_system(vault: &VaultStore, (id, hostname): &(Uuid, String), os: &str) -> Result<bool, VaultError> {
+    let same = vault.list_connections()?.iter().any(|c| c.id == *id && c.hostname == *hostname);
+    if same {
+        vault.set_detected_os(id, Some(os))?;
+    }
+    Ok(same)
+}
+
 pub(crate) async fn open(
     plan: DialPlan,
     vault: Arc<Mutex<VaultStore>>,
@@ -199,17 +211,20 @@ pub(crate) async fn open(
     listener: Arc<dyn SessionListener>,
 ) -> Result<Arc<TerminalSession>, MobileError> {
     let (cols, rows) = clamp_size(cols, rows);
-    let (host, unknown) = (plan.conn.id, plan.conn.detected_os.is_none());
+    let (host, unknown) = ((plan.conn.id, plan.conn.hostname.clone()), plan.conn.detected_os.is_none());
     let (session, mut output) = dial(plan, Arc::clone(&vault), cols, rows, prompts).await?;
     let session = Arc::new(session);
     if unknown {
-        // Bounded, so it cannot hold a closed connection for long.
+        // Bounded, or a server that never answers would keep the connection
+        // open after the shell was closed.
         let (session, listener) = (Arc::clone(&session), Arc::clone(&listener));
         tokio::spawn(async move {
-            let Some(os) = session.detect_os().await else { return };
-            let saved = vault.lock().unwrap_or_else(|p| p.into_inner()).set_detected_os(&host, Some(&os));
+            let Ok(Some(os)) = tokio::time::timeout(PROBE, session.detect_os()).await else { return };
+            drop(session);
+            let saved = note_system(&vault.lock().unwrap_or_else(|p| p.into_inner()), &host, &os);
             match saved {
-                Ok(()) => listener.recognized(),
+                Ok(true) => listener.recognized(),
+                Ok(false) => {}
                 Err(e) => tracing::warn!("could not note the host's system: {e}"),
             }
         });

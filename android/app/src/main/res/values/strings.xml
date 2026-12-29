@@ -233,6 +233,7 @@
     <string name="only_hidden">Only hidden files here</string>
     <string name="not_a_folder">This link leads to a file, not a folder</string>
     <string name="link">Link</string>
+    <string name="key_on_server">The server must know this key: add its public key as a line to ~/.ssh/authorized_keys there.</string>
     <string name="ssh_key">SSH key</string>
     <string name="select">Select</string>
     <plurals name="selected">
@@ -247,6 +248,14 @@
     <plurals name="files_of">
         <item quantity="one">%1$d of %2$d file</item>
         <item quantity="other">%1$d of %2$d files</item>
+    </plurals>
+    <plurals name="not_read">
+        <item quantity="one">Everything else is copied, but %1$d item could not be read: %2$s</item>
+        <item quantity="other">Everything else is copied, but %1$d items could not be read, the first: %2$s</item>
+    </plurals>
+    <plurals name="not_deleted">
+        <item quantity="one">%1$d item was not deleted: %2$s</item>
+        <item quantity="other">%1$d items were not deleted. The first: %2$s</item>
     </plurals>
     <string name="counting">Counting files</string>
     <string name="download">Download</string>

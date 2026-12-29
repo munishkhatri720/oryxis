@@ -23,9 +23,28 @@ import java.io.IOException
 
 private val box = Regex("""viewBox="0 0 ([\d.]+) ([\d.]+)"""")
 private val outline = Regex("""<path[^>]*?\sd="([^"]+)"""")
+private val arcs = Regex("""([aA])([^a-df-zA-DF-Z]*)""")
+private val number = Regex("""[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?""")
 private val icons = HashMap<String, ImageVector?>()
 
-/** One of the desktop's icons: each is a single path. `null` when it is not. */
+/** Every arc as a command of its own, its numbers apart. An SVG may leave out
+ *  both, down to `0 00-.4`, which Compose reads only for the first of a row. */
+fun spellOutArcs(path: String): String = arcs.replace(path) { found ->
+    val text = found.groupValues[2]
+    var at = 0
+    val values = ArrayList<String>()
+    while (true) {
+        while (at < text.length && (text[at].isWhitespace() || text[at] == ',')) at++
+        if (at == text.length) break
+        // The fourth and fifth of seven are flags, one digit each.
+        val value = if (values.size % 7 in 3..4) text[at].toString() else number.matchAt(text, at)?.value ?: break
+        values += value
+        at += value.length
+    }
+    values.chunked(7).joinToString("") { found.groupValues[1] + it.joinToString(" ") + " " }
+}
+
+/** One of the desktop's icons, `null` when there is none of that name. */
 fun brandIcon(context: Context, name: String): ImageVector? = icons.getOrPut(name) {
     val svg = try {
         context.assets.open("brand/$name.svg").use { it.readBytes().decodeToString() }
@@ -33,10 +52,13 @@ fun brandIcon(context: Context, name: String): ImageVector? = icons.getOrPut(nam
         return@getOrPut null
     }
     val (width, height) = box.find(svg)?.destructured?.let { (w, h) -> w.toFloat() to h.toFloat() } ?: return@getOrPut null
-    val path = outline.find(svg)?.groupValues?.get(1) ?: return@getOrPut null
     val scale = 24f / maxOf(width, height)
     ImageVector.Builder(name, (width * scale).dp, (height * scale).dp, width, height)
-        .addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
+        .apply {
+            for (path in outline.findAll(svg)) {
+                addPath(PathParser().parsePathString(spellOutArcs(path.groupValues[1])).toNodes(), fill = SolidColor(Color.White))
+            }
+        }
         .build()
 }
 
@@ -48,7 +70,8 @@ fun HostIcon(host: Host) {
     val icon = remember(brand?.icon) { brandIcon(context, brand?.icon ?: "linux") }
     val color = brand?.let { Color(0xFF000000 or it.color.toLong()) } ?: MaterialTheme.colorScheme.surfaceVariant
     Box(Modifier.size(40.dp).background(color, RoundedCornerShape(10.dp)), Alignment.Center) {
-        val tint = if (color.luminance() > 0.5f) Color.Black else Color.White
+        // White until it would be hard to see (a contrast under 3).
+        val tint = if (color.luminance() > 0.3f) Color.Black else Color.White
         if (icon != null) Icon(icon, null, Modifier.size(24.dp), tint)
     }
 }
