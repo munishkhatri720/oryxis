@@ -3,28 +3,25 @@ package dev.oryxisandroid
 import android.app.Activity
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -40,9 +37,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -52,61 +50,78 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import kotlinx.coroutines.launch
 
+/** A screen in front of the vault: the mark, a title, and what is to be done. */
 @Composable
-private fun Gate(@StringRes title: Int, ui: UiState, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.safeDrawingPadding().fillMaxSize()) {
-        Status(ui)
+private fun Gate(@StringRes title: Int, ui: UiState, error: String?, content: @Composable ColumnScope.() -> Unit) =
+    Box(Modifier.safeDrawingPadding().fillMaxSize()) {
+        if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Column(
-            Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            // Scrolls when the keyboard or a large font leaves little room.
+            Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).widthIn(max = 420.dp).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(Space.page),
         ) {
-            Text(stringResource(title), style = MaterialTheme.typography.headlineSmall)
+            if (!isLow()) Mark(96.dp)
+            Text(
+                stringResource(title),
+                Modifier.padding(vertical = Space.small).semantics { heading() },
+                style = MaterialTheme.typography.headlineSmall,
+                textAlign = TextAlign.Center,
+            )
+            error?.let { Note(it, isError = true) }
             content()
         }
     }
 
 @Composable
 private fun Remember(checked: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
+    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+        .toggleable(checked, role = Role.Checkbox, onValueChange = onChange),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Checkbox(checked, null, Modifier.padding(12.dp))
-    Text(stringResource(R.string.remember))
+    Checkbox(checked, null, Modifier.padding(Space.gap))
+    Text(stringResource(R.string.remember), Modifier.padding(end = Space.small), style = MaterialTheme.typography.bodyMedium)
 }
 
+/** The one thing a gate is there for. */
 @Composable
-fun CreateVault(ui: UiState, model: AppModel) = Gate(R.string.create_title, ui) {
+private fun GateButton(@StringRes name: Int, enabled: Boolean, onClick: () -> Unit) =
+    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 52.dp), enabled) {
+        Text(stringResource(name), style = MaterialTheme.typography.titleMedium)
+    }
+
+@Composable
+fun CreateVault(ui: UiState, model: AppModel) = Gate(R.string.create_title, ui, ui.error) {
     val activity = LocalActivity.current ?: return@Gate
     val scope = rememberCoroutineScope()
     val canRemember = remember { model.biometrics.isAvailable() }
     var password by remember { mutableStateOf("") }
     var repeated by remember { mutableStateOf("") }
     var save by remember { mutableStateOf(false) }
-    Text(stringResource(R.string.create_hint))
+    Text(
+        stringResource(R.string.create_hint), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
     NewPassword(password, repeated, { password = it }) { repeated = it }
     if (canRemember) Remember(save) { save = it }
-    Button(
-        {
-            scope.launch {
-                if (save) model.biometrics.turnOn(activity, password)
-                model.create(password)
-            }
-        },
-        enabled = !ui.busy && password.isNotEmpty() && password == repeated,
-    ) { Text(stringResource(R.string.create)) }
-    OutlinedButton({ model.show(Page.Restore) }, enabled = !ui.busy) {
-        Text(stringResource(R.string.restore_title))
+    GateButton(R.string.create, !ui.busy && password.isNotEmpty() && password == repeated) {
+        scope.launch {
+            if (save) model.biometrics.turnOn(activity, password)
+            model.create(password)
+        }
     }
+    TextButton({ model.show(Page.Restore) }, enabled = !ui.busy) { Text(stringResource(R.string.restore_title)) }
 }
 
 /** A password to be set, typed twice. */
 @Composable
 fun NewPassword(password: String, repeated: String, onPassword: (String) -> Unit, onRepeated: (String) -> Unit) {
     Field(stringResource(R.string.new_password), password, secret = true, onChange = onPassword)
-    Field(stringResource(R.string.repeat_password), repeated, secret = true, onChange = onRepeated)
-    if (repeated.isNotEmpty() && repeated != password) {
-        Text(stringResource(R.string.passwords_differ), color = MaterialTheme.colorScheme.error)
-    }
+    Field(
+        stringResource(R.string.repeat_password), repeated, secret = true,
+        error = if (repeated.isNotEmpty() && repeated != password) stringResource(R.string.passwords_differ) else null,
+        onChange = onRepeated,
+    )
 }
 
 /** What a locked app shows. With the biometric unlock on, the system asks
@@ -137,40 +152,30 @@ fun UnlockVault(ui: UiState, model: AppModel) {
         }
     }
 
-    Box(Modifier.safeDrawingPadding().fillMaxSize()) {
-        if (ui.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        Column(
-            // Scrolls when the keyboard or a large font leaves little room.
-            Modifier.align(Alignment.Center).verticalScroll(rememberScrollState()).widthIn(max = 420.dp).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Image(
-                painterResource(R.drawable.ic_launcher), null,
-                Modifier.size(112.dp).clip(CircleShape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-            )
-            Text(
-                stringResource(R.string.locked_title),
-                Modifier.padding(bottom = 8.dp),
-                style = MaterialTheme.typography.headlineSmall,
-                textAlign = TextAlign.Center,
-            )
-            val problem = ui.error ?: if (invalidated) stringResource(R.string.biometrics_changed) else null
-            problem?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
-            if (isOn && !typing) {
-                Button({ scope.launch { scan() } }, enabled = !ui.busy) { Text(stringResource(R.string.unlock)) }
-                TextButton({ typing = true }, enabled = !ui.busy) { Text(stringResource(R.string.use_password)) }
-            } else {
-                TypedUnlock(ui, model, activity, isOn, focused = typing)
-                if (isOn) {
-                    TextButton(
-                        {
-                            typing = false
-                            scope.launch { scan() }
-                        },
-                        enabled = !ui.busy,
-                    ) { Text(stringResource(R.string.use_biometrics)) }
-                }
+    val problem = ui.error ?: if (invalidated) stringResource(R.string.biometrics_changed) else null
+    Gate(R.string.locked_title, ui, problem) {
+        if (isOn && !typing) {
+            Button(
+                { scope.launch { scan() } }, Modifier.heightIn(min = 52.dp), !ui.busy,
+                contentPadding = PaddingValues(horizontal = 28.dp),
+            ) {
+                Glyph(R.drawable.ic_fingerprint)
+                Text(
+                    stringResource(R.string.unlock), Modifier.padding(start = Space.small),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            TextButton({ typing = true }, enabled = !ui.busy) { Text(stringResource(R.string.use_password)) }
+        } else {
+            TypedUnlock(ui, model, activity, isOn, focused = typing)
+            if (isOn) {
+                TextButton(
+                    {
+                        typing = false
+                        scope.launch { scan() }
+                    },
+                    enabled = !ui.busy,
+                ) { Text(stringResource(R.string.use_biometrics)) }
             }
         }
     }
@@ -201,5 +206,5 @@ private fun TypedUnlock(ui: UiState, model: AppModel, activity: Activity, isOn: 
         modifier = Modifier.focusRequester(focus), onDone = unlock,
     ) { password = it }
     if (canRemember && !isOn) Remember(save) { save = it }
-    Button(unlock, Modifier.fillMaxWidth(), enabled = ready) { Text(stringResource(R.string.unlock)) }
+    GateButton(R.string.unlock, ready, unlock)
 }

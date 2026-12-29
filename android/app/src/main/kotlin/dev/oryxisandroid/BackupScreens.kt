@@ -6,18 +6,20 @@ import android.net.Uri
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,11 +27,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import uniffi.oryxis_mobile.BackupAccount
@@ -65,16 +70,21 @@ fun problemOf(backup: BackupStatus?): String? = when {
 @Composable
 fun BackupWarning(copies: Copies, model: AppModel) {
     val problem = problemOf(copies.backup) ?: return
-    Card(
-        Modifier.fillMaxWidth().padding(16.dp).clickable { model.show(Page.Backup) },
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.errorContainer,
-            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        ),
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.page, vertical = Space.small)
+            .clip(MaterialTheme.shapes.large)
+            .background(colors.tertiaryContainer)
+            .clickable { model.show(Page.Backup) }
+            .padding(Space.page),
+        Arrangement.spacedBy(14.dp),
     ) {
-        Column(Modifier.padding(16.dp), Arrangement.spacedBy(4.dp)) {
-            Text(problem)
-            Text(stringResource(R.string.backup_fix), style = MaterialTheme.typography.labelLarge)
+        Glyph(R.drawable.ic_cloud, tint = colors.tertiary)
+        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+            Text(problem, color = colors.onTertiaryContainer, style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.backup_fix), color = colors.tertiary, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -94,26 +104,31 @@ private fun BackupInfo(backup: BackupStatus, ui: UiState, model: AppModel, onBac
             BackupService.GOOGLE_DRIVE -> "Oryxis/${backup.folder}"
             else -> backup.folder
         }
-        Labelled(R.string.backup_place, "${nameOf(backup.service)}, ${backup.account}: $folder")
-        Labelled(R.string.last_backup, ago(backup.lastSuccess))
-        problemOf(backup)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        problemOf(backup)?.let { Note(it, isError = true) }
+        FormSection {
+            Labelled(R.string.backup_place, "${nameOf(backup.service)}, ${backup.account}: $folder")
+            Labelled(R.string.last_backup, ago(backup.lastSuccess))
+        }
         if (backup.problem == BackupProblem.WITHOUT_SECRETS) {
-            Button(
-                { ui.copies?.let { model.save(it.settings.copy(secrets = true)) } },
-                enabled = !ui.busy,
-            ) { Text(stringResource(R.string.include_secrets)) }
+            WideButton(R.string.include_secrets, !ui.busy) {
+                ui.copies?.let { model.save(it.settings.copy(secrets = true)) }
+            }
         }
-        Button({ model.syncNow() }, enabled = ui.copies?.sync?.working == false) {
-            Text(stringResource(R.string.back_up_now))
+        WideButton(R.string.back_up_now, ui.copies?.sync?.working == false) { model.syncNow() }
+        RowGroup {
+            if (backup.problem == BackupProblem.FAILING) {
+                ItemRow(
+                    stringResource(R.string.sign_in_again), icon = { IconTile(R.drawable.ic_refresh) },
+                    onClick = { model.show(Page.Reconnect) },
+                )
+            }
+            ItemRow(
+                stringResource(R.string.recovery_sheet), icon = { IconTile(R.drawable.ic_text) },
+                onClick = { model.show(Page.Recovery) },
+            )
         }
-        if (backup.problem == BackupProblem.FAILING) {
-            OutlinedButton({ model.show(Page.Reconnect) }) { Text(stringResource(R.string.sign_in_again)) }
-        }
-        OutlinedButton({ model.show(Page.Recovery) }) { Text(stringResource(R.string.recovery_sheet)) }
         var asking by remember { mutableStateOf(false) }
-        TextButton({ asking = true }, enabled = !ui.busy) {
-            Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error)
-        }
+        DangerButton(R.string.disconnect, !ui.busy, R.drawable.ic_close) { asking = true }
         if (asking) {
             AlertDialog(
                 onDismissRequest = { asking = false },
@@ -135,9 +150,9 @@ private fun BackupSetup(ui: UiState, model: AppModel, onBack: () -> Unit) {
     val account = ui.account
     if (account == null) {
         Form(R.string.cloud_backup, ui, onBack) {
-            Text(stringResource(R.string.backup_why))
+            Hint(stringResource(R.string.backup_why))
             ChooseService(ui, model, restoring = false)
-            TextButton({ model.show(null as Page?) }) { Text(stringResource(R.string.later)) }
+            TextButton({ model.show(null as Page?) }, Modifier.fillMaxWidth()) { Text(stringResource(R.string.later)) }
         }
         return
     }
@@ -154,25 +169,33 @@ private fun BackupSetup(ui: UiState, model: AppModel, onBack: () -> Unit) {
         { model.connectBackup(account, folder, passphrase) },
     ) {
         SignedIn(account)
-        if (folders.isNotEmpty()) {
-            Choice(
-                stringResource(R.string.backup_folder), existing, folders, { it }, stringResource(R.string.new_folder),
-            ) { existing = it }
-        }
-        if (existing != null) {
-            Text(stringResource(R.string.join_backup))
-            Field(stringResource(R.string.backup_passphrase), passphrase, secret = true) { passphrase = it }
-        } else {
-            Field(stringResource(R.string.folder_name), name) { name = backupFolderTyped(it) }
-            Text(stringResource(R.string.passphrase_hint))
-            // Shown, but of the type that a keyboard does not learn from.
-            Field(stringResource(R.string.backup_passphrase), passphrase, keyboard = KeyboardType.Password) { passphrase = it }
-            Field(stringResource(R.string.repeat_passphrase), repeated, keyboard = KeyboardType.Password) { repeated = it }
-            if (repeated.isNotEmpty() && repeated.trim() != passphrase.trim()) {
-                Text(stringResource(R.string.passphrases_differ), color = MaterialTheme.colorScheme.error)
+        FormSection {
+            if (folders.isNotEmpty()) {
+                Choice(
+                    stringResource(R.string.backup_folder), existing, folders, { it }, stringResource(R.string.new_folder),
+                ) { existing = it }
+            }
+            if (existing != null) {
+                Hint(stringResource(R.string.join_backup))
+                Field(stringResource(R.string.backup_passphrase), passphrase, secret = true) { passphrase = it }
+            } else {
+                Field(stringResource(R.string.folder_name), name) { name = backupFolderTyped(it) }
+                Note(stringResource(R.string.passphrase_hint))
+                // Shown, but of the type that a keyboard does not learn from.
+                Field(stringResource(R.string.backup_passphrase), passphrase, keyboard = KeyboardType.Password) {
+                    passphrase = it
+                }
+                Field(
+                    stringResource(R.string.repeat_passphrase), repeated, keyboard = KeyboardType.Password,
+                    error = if (repeated.isNotEmpty() && repeated.trim() != passphrase.trim()) {
+                        stringResource(R.string.passphrases_differ)
+                    } else {
+                        null
+                    },
+                ) { repeated = it }
             }
         }
-        Text(stringResource(R.string.secrets_explained))
+        Hint(stringResource(R.string.secrets_explained))
     }
 }
 
@@ -185,10 +208,13 @@ fun nameOf(service: BackupService): String = when (service) {
 }
 
 @Composable
-private fun SignedIn(account: BackupAccount) = Text(
-    account.repository().ifEmpty { null }?.let { stringResource(R.string.signed_in, account.name(), it) }
-        ?: stringResource(R.string.signed_in_to, nameOf(account.service()), account.name()),
-)
+private fun SignedIn(account: BackupAccount) = Row(
+    horizontalArrangement = Arrangement.spacedBy(Space.gap), verticalAlignment = Alignment.CenterVertically,
+) {
+    Glyph(R.drawable.ic_check, tint = MaterialTheme.colorScheme.primary)
+    Text(account.repository().ifEmpty { null }?.let { stringResource(R.string.signed_in, account.name(), it) }
+        ?: stringResource(R.string.signed_in_to, nameOf(account.service()), account.name()))
+}
 
 @Composable
 private fun ChooseService(ui: UiState, model: AppModel, restoring: Boolean) {
@@ -213,55 +239,66 @@ private fun ServiceSignIn(
     var id by remember(service) { mutableStateOf(clientId) }
     var secret by remember(service) { mutableStateOf(clientSecret) }
     if (ui.signIn != null) {
-        Text(stringResource(R.string.waiting_for_browser, nameOf(ui.signIn.service)))
-        Text(stringResource(R.string.waiting_text))
-        ui.signIn.page?.let { OpenPage(R.string.open_browser_again, it, model) }
-        TextButton({ model.cancelSignIn() }) { Text(stringResource(R.string.cancel)) }
+        FormSection {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.page), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+                Text(
+                    stringResource(R.string.waiting_for_browser, nameOf(ui.signIn.service)),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Hint(stringResource(R.string.waiting_text))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
+                ui.signIn.page?.let { OpenPage(R.string.open_browser_again, it, model) }
+                TextButton({ model.cancelSignIn() }) { Text(stringResource(R.string.cancel)) }
+            }
+        }
         return
     }
     if (service == BackupService.GIT_HUB) {
-        if (restoring) {
-            Text(stringResource(R.string.restore_token))
-        } else {
-            Text(stringResource(R.string.backup_step_repository))
-            OpenPage(R.string.create_repository, newRepositoryPage(), model)
-            Text(stringResource(R.string.backup_step_token))
+        FormSection {
+            if (restoring) {
+                Text(stringResource(R.string.restore_token))
+            } else {
+                Text(stringResource(R.string.backup_step_repository))
+                OpenPage(R.string.create_repository, newRepositoryPage(), model)
+                Text(stringResource(R.string.backup_step_token))
+            }
+            OpenPage(R.string.create_token, newTokenPage(), model)
         }
-        OpenPage(R.string.create_token, newTokenPage(), model)
         TokenSignIn(ui, model)
         return
     }
-    if (restoring) {
-        Text(stringResource(R.string.restore_client, nameOf(service)))
-    } else {
-        Text(stringResource(R.string.own_registration, nameOf(service)))
-        Text(
-            stringResource(
-                when (service) {
-                    BackupService.GOOGLE_DRIVE -> R.string.steps_google
-                    BackupService.ONE_DRIVE -> R.string.steps_onedrive
-                    else -> R.string.steps_dropbox
-                },
-            ),
-        )
-        redirectAddress(service)?.let { address ->
-            Labelled(R.string.redirect_address, address)
-            TextButton({ model.copy(address) }) { Text(stringResource(R.string.copy_address)) }
+    FormSection {
+        if (restoring) {
+            Text(stringResource(R.string.restore_client, nameOf(service)))
+        } else {
+            Text(stringResource(R.string.own_registration, nameOf(service)))
+            Text(
+                stringResource(
+                    when (service) {
+                        BackupService.GOOGLE_DRIVE -> R.string.steps_google
+                        BackupService.ONE_DRIVE -> R.string.steps_onedrive
+                        else -> R.string.steps_dropbox
+                    },
+                ),
+            )
+            OpenPage(R.string.open_console, console(service), model)
+            redirectAddress(service)?.let { address ->
+                Labelled(R.string.redirect_address, address)
+                SideButton(R.string.copy_address, R.drawable.ic_copy) { model.copy(address) }
+            }
         }
-        OpenPage(R.string.open_console, console(service), model)
     }
     val context = LocalContext.current
     val google = service == BackupService.GOOGLE_DRIVE
-    Field(stringResource(if (service == BackupService.DROPBOX) R.string.app_key else R.string.client_id), id) { id = it }
-    if (google) Field(stringResource(R.string.client_secret), secret, secret = true) { secret = it }
-    Button(
-        {
-            model.signIn(service, id, secret.takeIf { google }) { page ->
-                openPage(context, page, model)
-            }
-        },
-        enabled = !ui.busy && id.isNotBlank() && (!google || secret.isNotBlank()),
-    ) { Text(stringResource(R.string.sign_in)) }
+    FormSection {
+        Field(stringResource(if (service == BackupService.DROPBOX) R.string.app_key else R.string.client_id), id) { id = it }
+        if (google) Field(stringResource(R.string.client_secret), secret, secret = true) { secret = it }
+        WideButton(R.string.sign_in, !ui.busy && id.isNotBlank() && (!google || secret.isNotBlank())) {
+            model.signIn(service, id, secret.takeIf { google }) { page -> openPage(context, page, model) }
+        }
+    }
 }
 
 /** Where a person registers an app of their own. */
@@ -285,7 +322,7 @@ fun Reconnect(ui: UiState, model: AppModel, onBack: () -> Unit) {
         return
     }
     Form(R.string.sign_in_again, ui, onBack) {
-        Text(stringResource(R.string.reconnect_text, nameOf(backup.service), backup.account))
+        Hint(stringResource(R.string.reconnect_text, nameOf(backup.service), backup.account))
         ServiceSignIn(
             backup.service, ui, model, restoring = true, sheet?.clientId.orEmpty(), sheet?.clientSecret.orEmpty(),
         )
@@ -297,10 +334,10 @@ fun Reconnect(ui: UiState, model: AppModel, onBack: () -> Unit) {
 private fun TokenSignIn(ui: UiState, model: AppModel) {
     var token by remember { mutableStateOf("") }
     var repository by remember { mutableStateOf("") }
-    Field(stringResource(R.string.github_token), token, secret = true) { token = it }
-    Field(stringResource(R.string.repository_optional), repository) { repository = it }
-    Button({ model.signIn(token, repository) }, enabled = !ui.busy && token.isNotBlank()) {
-        Text(stringResource(R.string.next))
+    FormSection {
+        Field(stringResource(R.string.github_token), token, secret = true) { token = it }
+        Field(stringResource(R.string.repository_optional), repository) { repository = it }
+        WideButton(R.string.next, !ui.busy && token.isNotBlank()) { model.signIn(token, repository) }
     }
 }
 
@@ -310,7 +347,11 @@ fun Restore(ui: UiState, model: AppModel, onBack: () -> Unit) {
     val account = ui.account
     if (account == null) {
         Form(R.string.restore_title, ui, onBack) {
-            Text(stringResource(R.string.restore_text))
+            // As on the screens it is reached from.
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Space.page), Alignment.CenterHorizontally) {
+                if (!isLow()) Mark(72.dp)
+                Text(stringResource(R.string.restore_text), textAlign = TextAlign.Center)
+            }
             ChooseService(ui, model, restoring = true)
         }
     } else {
@@ -332,13 +373,17 @@ private fun RestoreFrom(account: BackupAccount, ui: UiState, model: AppModel, on
     ) {
         SignedIn(account)
         if (folders.isEmpty()) {
-            Text(stringResource(R.string.nothing_to_restore), color = MaterialTheme.colorScheme.error)
+            Note(stringResource(R.string.nothing_to_restore), isError = true)
             return@Form
         }
-        Choice(stringResource(R.string.backup_folder), folder, folders, { it }) { folder = it }
-        Field(stringResource(R.string.backup_passphrase), passphrase, secret = true) { passphrase = it }
-        Text(stringResource(R.string.restore_password))
-        NewPassword(password, repeated, { password = it }) { repeated = it }
+        FormSection(R.string.the_backup) {
+            Choice(stringResource(R.string.backup_folder), folder, folders, { it }) { folder = it }
+            Field(stringResource(R.string.backup_passphrase), passphrase, secret = true) { passphrase = it }
+        }
+        FormSection(R.string.this_phone) {
+            Hint(stringResource(R.string.restore_password))
+            NewPassword(password, repeated, { password = it }) { repeated = it }
+        }
     }
 }
 
@@ -350,7 +395,7 @@ fun Recovery(ui: UiState, model: AppModel, onBack: () -> Unit) {
     Form(R.string.recovery_sheet, ui, onBack) {
         if (sheet == null) return@Form
         val service = nameOf(sheet.service)
-        Text(stringResource(R.string.recovery_text, service))
+        Hint(stringResource(R.string.recovery_text, service))
         val lines = listOfNotNull(
             stringResource(R.string.recovery_account) to "$service: ${sheet.account}",
             sheet.repository.ifEmpty { null }?.let { stringResource(R.string.recovery_repository) to it },
@@ -359,23 +404,28 @@ fun Recovery(ui: UiState, model: AppModel, onBack: () -> Unit) {
             stringResource(R.string.backup_folder) to sheet.folder,
             stringResource(R.string.backup_passphrase) to sheet.passphrase,
         )
-        lines.forEach { (name, value) ->
-            Column {
-                Text(name, style = MaterialTheme.typography.labelMedium)
-                Text(value, fontFamily = FontFamily.Monospace)
+        FormSection {
+            lines.forEach { (name, value) ->
+                Column {
+                    Text(
+                        name, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Text(value, fontFamily = FontFamily.Monospace)
+                }
             }
         }
-        Text(stringResource(R.string.recovery_codes, service))
+        Note(stringResource(R.string.recovery_codes, service))
         val title = stringResource(R.string.recovery_print_title)
         val steps = stringResource(
             if (sheet.clientId == null) R.string.recovery_steps else R.string.recovery_steps_client, service,
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
             Button(onBack) { Text(stringResource(R.string.recovery_kept)) }
-            OutlinedButton({
+            SideButton(R.string.print, R.drawable.ic_text) {
                 model.leavingBriefly = true
                 printSheet(context, title, lines, steps)
-            }) { Text(stringResource(R.string.print)) }
+            }
         }
     }
 }
@@ -395,8 +445,8 @@ fun ExportFile(ui: UiState, model: AppModel, onBack: () -> Unit) {
             picker.launch("oryxis-${LocalDate.now()}.oryxis")
         },
     ) {
-        Text(stringResource(R.string.export_text))
-        NewPassword(password, repeated, { password = it }) { repeated = it }
+        Hint(stringResource(R.string.export_text))
+        FormSection { NewPassword(password, repeated, { password = it }) { repeated = it } }
     }
 }
 
@@ -410,13 +460,15 @@ fun ImportFile(ui: UiState, model: AppModel, onBack: () -> Unit) {
         file != null && password.isNotEmpty(),
         { file?.let { model.importFile(it, password) } },
     ) {
-        Text(stringResource(R.string.import_text))
-        OutlinedButton({
-            model.leavingBriefly = true
-            picker.launch(arrayOf("*/*"))
-        }) { Text(stringResource(R.string.choose_file)) }
-        file?.let { Text(it.lastPathSegment.orEmpty()) }
-        Field(stringResource(R.string.file_password), password, secret = true) { password = it }
+        Hint(stringResource(R.string.import_text))
+        FormSection {
+            SideButton(R.string.choose_file, R.drawable.ic_file) {
+                model.leavingBriefly = true
+                picker.launch(arrayOf("*/*"))
+            }
+            file?.let { Text(it.lastPathSegment.orEmpty()) }
+            Field(stringResource(R.string.file_password), password, secret = true) { password = it }
+        }
     }
 }
 
@@ -424,12 +476,15 @@ fun ImportFile(ui: UiState, model: AppModel, onBack: () -> Unit) {
 @Composable
 private fun OpenPage(name: Int, address: String, model: AppModel) {
     val context = LocalContext.current
-    OutlinedButton({
-        openPage(context, address, model)
-    }) { Text(stringResource(name)) }
+    SideButton(name, R.drawable.ic_link) { openPage(context, address, model) }
 }
 
-private fun openPage(context: Context, address: String, model: AppModel) = try {
+/** The step that a part of a form ends with. */
+@Composable
+private fun WideButton(name: Int, enabled: Boolean, onClick: () -> Unit) =
+    Button(onClick, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled) { Text(stringResource(name)) }
+
+fun openPage(context: Context, address: String, model: AppModel) = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
     model.leavingBriefly = true
 } catch (_: android.content.ActivityNotFoundException) {
@@ -438,6 +493,8 @@ private fun openPage(context: Context, address: String, model: AppModel) = try {
 
 @Composable
 private fun Labelled(name: Int, value: String) = Column {
-    Text(stringResource(name), style = MaterialTheme.typography.labelMedium)
+    Text(
+        stringResource(name), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium,
+    )
     Text(value)
 }

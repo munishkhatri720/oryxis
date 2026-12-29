@@ -5,56 +5,72 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -124,31 +140,36 @@ fun Files(browser: Browser, copied: Copied?, model: AppModel, onLeave: () -> Uni
                 )
                 return@Scaffold
             }
-            TopAppBar(
-                title = { Text(browser.host.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onLeave) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
-                    }
-                },
-                actions = {
-                    if (open) Menu(hidden, { hidden = it }, browser, { select(emptySet()) }) { asking = Asking.GoTo }
-                    IconButton({
-                        onLeave()
-                        model.close(browser)
-                    }) { Icon(Icons.Filled.Close, stringResource(R.string.disconnect)) }
-                },
-            )
+            PageBar(browser.host.label, onLeave) {
+                val disconnect = MenuEntry(R.string.disconnect, R.drawable.ic_close) {
+                    onLeave()
+                    model.close(browser)
+                }
+                val rest = if (!open) emptyList() else listOf(
+                    MenuEntry(R.string.select, R.drawable.ic_select) { select(emptySet()) },
+                    MenuEntry(R.string.refresh, R.drawable.ic_refresh) { browser.refresh() },
+                    MenuEntry(R.string.go_to_folder, R.drawable.ic_arrow) { asking = Asking.GoTo },
+                    MenuEntry(if (hidden) R.string.hide_hidden else R.string.show_hidden, R.drawable.ic_eye) {
+                        hidden = !hidden
+                    },
+                )
+                MoreMenu(rest + disconnect)
+            }
         },
         floatingActionButton = { if (open && !selecting) AddMenu(browser, model) { asking = Asking.NewDirectory(directory.path) } },
         bottomBar = {
-            Column {
+            Column(
+                Modifier.background(MaterialTheme.colorScheme.surfaceContainer).windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ),
+            ) {
                 if (copied != null) PasteBar(copied, open, { browser.paste(directory.path, copied) }) { model.copyFiles(null) }
                 Transfers(browser)
             }
         },
+        contentWindowInsets = WindowInsets.safeDrawing,
     ) { insets ->
-        Column(Modifier.padding(insets).fillMaxSize()) {
+        Column(Modifier.padding(insets).consumeWindowInsets(insets).fillMaxSize()) {
             Box(Modifier.fillMaxWidth()) {
                 if (directory.busy || status == Tab.Status.Connecting) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -156,14 +177,14 @@ fun Files(browser: Browser, copied: Copied?, model: AppModel, onLeave: () -> Uni
             }
             when (val now = status) {
                 Tab.Status.Connecting ->
-                    Text(stringResource(R.string.connecting, browser.host.hostname), Modifier.padding(16.dp))
-                is Tab.Status.Ended -> Column(Modifier.padding(16.dp)) {
-                    Text(now.error ?: stringResource(R.string.session_ended), color = MaterialTheme.colorScheme.error)
-                    TextButton({ model.reconnect(browser) }) { Text(stringResource(R.string.reconnect)) }
+                    Quiet { Text(stringResource(R.string.connecting, browser.host.hostname), Modifier.padding(Space.page)) }
+                is Tab.Status.Ended -> Column(Modifier.padding(Space.page), Arrangement.spacedBy(Space.gap)) {
+                    Note(now.error ?: stringResource(R.string.session_ended), isError = true)
+                    SideButton(R.string.reconnect, R.drawable.ic_refresh) { model.reconnect(browser) }
                 }
                 Tab.Status.Open -> {
                     directory.error?.let {
-                        Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error)
+                        Note(it, isError = true, Modifier.padding(horizontal = Space.page, vertical = 4.dp))
                     }
                     if (open) {
                         DirectoryList(
@@ -184,48 +205,26 @@ fun Files(browser: Browser, copied: Copied?, model: AppModel, onLeave: () -> Uni
 }
 
 @Composable
-private fun Menu(
-    hidden: Boolean,
-    onHidden: (Boolean) -> Unit,
-    browser: Browser,
-    onSelect: () -> Unit,
-    onGoTo: () -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    IconButton({ open = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more)) }
-    DropdownMenu(open, { open = false }) {
-        val item = @Composable { name: Int, act: () -> Unit ->
-            DropdownMenuItem({ Text(stringResource(name)) }, {
-                open = false
-                act()
-            })
-        }
-        item(R.string.select, onSelect)
-        item(R.string.refresh) { browser.refresh() }
-        item(R.string.go_to_folder, onGoTo)
-        item(if (hidden) R.string.hide_hidden else R.string.show_hidden) { onHidden(!hidden) }
-    }
-}
-
-@Composable
 private fun AddMenu(browser: Browser, model: AppModel, onNewDirectory: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         if (it.isNotEmpty()) browser.upload(it)
     }
     Box {
-        FloatingActionButton({ open = true }) { Icon(Icons.Filled.Add, stringResource(R.string.add)) }
-        DropdownMenu(open, { open = false }) {
-            DropdownMenuItem({ Text(stringResource(R.string.upload_files)) }, {
-                open = false
-                model.leavingBriefly = true
-                picker.launch(arrayOf("*/*"))
-            })
-            DropdownMenuItem({ Text(stringResource(R.string.new_folder)) }, {
-                open = false
-                onNewDirectory()
-            })
-        }
+        FloatingActionButton(
+            { open = true }, containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+        ) { Icon(Icons.Filled.Add, stringResource(R.string.add)) }
+        EntryMenu(
+            listOf(
+                MenuEntry(R.string.upload_files, R.drawable.ic_upload) {
+                    model.leavingBriefly = true
+                    picker.launch(arrayOf("*/*"))
+                },
+                MenuEntry(R.string.new_folder, R.drawable.ic_new_folder, act = onNewDirectory),
+            ),
+            open,
+        ) { open = false }
     }
 }
 
@@ -245,14 +244,22 @@ private fun SelectionTop(
     },
     navigationIcon = { IconButton(onClose) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) } },
     actions = {
-        TextButton(onAll) { Text(stringResource(R.string.select_all)) }
+        IconButton(onAll) { Glyph(R.drawable.ic_select, stringResource(R.string.select_all)) }
         IconButton(onCopy, enabled = count > 0) {
-            Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.copy))
+            Glyph(R.drawable.ic_copy, stringResource(R.string.copy))
         }
         IconButton(onDownload, enabled = count > 0) {
-            Icon(painterResource(R.drawable.ic_download), stringResource(R.string.download))
+            Glyph(R.drawable.ic_download, stringResource(R.string.download))
         }
-        IconButton(onDelete, enabled = count > 0) { Icon(Icons.Filled.Delete, stringResource(R.string.delete)) }
+        IconButton(onDelete, enabled = count > 0) { Glyph(R.drawable.ic_delete, stringResource(R.string.delete)) }
+    },
+    expandedHeight = if (isLow()) 48.dp else 64.dp,
+    // Another colour: taps select now, and open nothing.
+    colors = MaterialTheme.colorScheme.run {
+        TopAppBarDefaults.topAppBarColors(
+            containerColor = secondaryContainer, titleContentColor = onSecondaryContainer,
+            navigationIconContentColor = onSecondaryContainer, actionIconContentColor = onSecondaryContainer,
+        )
     },
 )
 
@@ -293,23 +300,8 @@ private fun DirectoryList(
     val place = rememberLazyListState()
     LaunchedEffect(directory.path) { place.scrollToItem(0) }
 
-    Text(
-        directory.path,
-        Modifier.fillMaxWidth().clickable { onAsk(Asking.GoTo) }.padding(horizontal = 16.dp, vertical = 8.dp),
-        fontFamily = FontFamily.Monospace,
-        style = MaterialTheme.typography.bodyMedium,
-    )
-    // Room for the add button below the last row.
-    LazyColumn(Modifier.fillMaxSize(), place, PaddingValues(bottom = 88.dp)) {
-        if (directory.path != "/" && selected == null) {
-            item(key = "..") {
-                ListItem(
-                    headlineContent = { Text(stringResource(R.string.parent_folder)) },
-                    leadingContent = { Icon(painterResource(R.drawable.ic_folder), null) },
-                    modifier = Modifier.clickable { browser.open(parent(directory.path)) },
-                )
-            }
-        }
+    Path(directory.path) { browser.open(it) }
+    LazyColumn(Modifier.fillMaxSize(), place, PaddingValues(bottom = Space.button)) {
         // A server may list a name twice, so the name is no key.
         items(files) { file ->
             FileRow(
@@ -319,10 +311,72 @@ private fun DirectoryList(
             ) { onDownload(file) }
         }
         if (files.isEmpty()) {
-            val text = if (directory.files.isEmpty()) R.string.empty_folder else R.string.only_hidden
-            item { Text(stringResource(text), Modifier.padding(16.dp)) }
+            val title = if (directory.files.isEmpty()) R.string.empty_folder else R.string.only_hidden
+            item {
+                Column(
+                    Modifier.fillMaxWidth().padding(40.dp), Arrangement.spacedBy(Space.page),
+                    Alignment.CenterHorizontally,
+                ) {
+                    Picture(R.drawable.ic_folder)
+                    Quiet { Text(stringResource(title), textAlign = TextAlign.Center) }
+                }
+            }
         }
     }
+}
+
+/** Where this is: every folder on the way here leads back to itself. */
+@Composable
+private fun Path(path: String, onOpen: (String) -> Unit) {
+    val names = path.split('/').filter { it.isNotEmpty() }
+    val scroll = rememberScrollState()
+    // The end of a long one is what tells folders apart.
+    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = Space.small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val step = Modifier.heightIn(min = 48.dp).widthIn(min = 40.dp)
+        Box(step.clip(MaterialTheme.shapes.small).clickable { onOpen("/") }, Alignment.Center) {
+            Glyph(
+                R.drawable.ic_server, stringResource(R.string.top_folder), 20.dp,
+                if (names.isEmpty()) colors.primary else colors.onSurfaceVariant,
+            )
+        }
+        names.forEachIndexed { at, name ->
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), colors.outline)
+            val here = at == names.lastIndex
+            Box(
+                step.clip(MaterialTheme.shapes.small)
+                    .clickable(enabled = !here) { onOpen("/" + names.take(at + 1).joinToString("/")) }
+                    .padding(horizontal = 6.dp),
+                Alignment.Center,
+            ) {
+                Text(
+                    name, color = if (here) colors.primary else colors.onSurfaceVariant, maxLines = 1,
+                    style = MaterialTheme.typography.run { if (here) titleSmall else bodyMedium },
+                )
+            }
+        }
+    }
+}
+
+/** Names that end like this, and the picture for them. */
+private val pictures = listOf(
+    R.drawable.ic_image to "png jpg jpeg gif webp svg bmp ico heic avif tif tiff",
+    R.drawable.ic_archive to "zip tar gz tgz bz2 xz zst 7z rar jar apk deb rpm iso img",
+    R.drawable.ic_media to "mp3 ogg opus flac wav m4a mp4 mkv webm avi mov",
+    R.drawable.ic_key to "pem key pub crt cer p12 pfx kdbx",
+    R.drawable.ic_snippet to
+        "sh bash zsh fish py rb pl js ts tsx jsx c h cc cpp hpp rs go java kt cs php lua sql html css json xml yml yaml toml",
+    R.drawable.ic_text to "txt md rst log csv conf cfg ini env pdf doc docx odt service",
+).flatMap { (icon, ends) -> ends.split(' ').map { it to icon } }.toMap()
+
+private fun pictureOf(file: RemoteFile) = when (file.kind) {
+    FileKind.DIRECTORY -> R.drawable.ic_folder_full
+    FileKind.LINK -> R.drawable.ic_link
+    else -> pictures[file.name.substringAfterLast('.', "").lowercase()] ?: R.drawable.ic_file
 }
 
 @Composable
@@ -351,49 +405,68 @@ private fun FileRow(
         },
         file.mode?.let(::modeText),
     )
-    ListItem(
-        headlineContent = { Text(file.name) },
-        supportingContent = { Text(details.joinToString(" · ")) },
-        leadingContent = { Icon(painterResource(if (folder) R.drawable.ic_folder else R.drawable.ic_file), null) },
-        trailingContent = {
-            if (selected != null) {
-                Checkbox(selected, { onSelect() })
-                return@ListItem
-            }
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(if (selected == true) colors.secondaryContainer else Color.Transparent)
+            .combinedClickable(
+                onLongClick = onSelect,
+                onClick = {
+                    when {
+                        selected != null -> onSelect()
+                        folder || file.kind == FileKind.LINK -> onOpen()
+                        else -> open = true
+                    }
+                },
+            )
+            .heightIn(min = 64.dp)
+            .padding(start = Space.page, top = 6.dp, end = 6.dp, bottom = 6.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        IconTile(
+            pictureOf(file),
+            if (folder) colors.primaryContainer else colors.surfaceContainerHigh,
+            if (folder) colors.primary else colors.onSurfaceVariant,
+        )
+        Column(Modifier.weight(1f)) {
+            Text(file.name, style = MaterialTheme.typography.bodyLarge)
+            Text(details.joinToString(" · "), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        if (selected != null) {
+            Checkbox(selected, { onSelect() })
+        } else {
             Box {
                 IconButton({ open = true }) {
-                    Icon(Icons.Filled.MoreVert, stringResource(R.string.actions_for, file.name))
+                    Icon(
+                        Icons.Filled.MoreVert, stringResource(R.string.actions_for, file.name),
+                        tint = colors.onSurfaceVariant,
+                    )
                 }
-                DropdownMenu(open, { open = false }) {
-                    val item = @Composable { name: Int, act: () -> Unit ->
-                        DropdownMenuItem({ Text(stringResource(name)) }, {
-                            open = false
-                            act()
-                        })
-                    }
-                    if (file.kind != FileKind.OTHER) item(R.string.download, onDownload)
-                    if (file.kind != FileKind.OTHER) item(R.string.copy, onCopy)
-                    item(R.string.select, onSelect)
-                    item(R.string.rename) { onAsk(Asking.Rename(path, file)) }
-                    // A link has no mode of its own: this would change the file behind it.
-                    if (file.mode != null && file.kind != FileKind.LINK) {
-                        item(R.string.permissions) { onAsk(Asking.Mode(path, file)) }
-                    }
-                    item(R.string.delete) { onAsk(Asking.Delete(path, listOf(file))) }
-                }
+                EntryMenu(
+                    buildList {
+                        if (file.kind != FileKind.OTHER) {
+                            add(MenuEntry(R.string.download, R.drawable.ic_download, act = onDownload))
+                            add(MenuEntry(R.string.copy, R.drawable.ic_copy, act = onCopy))
+                        }
+                        add(MenuEntry(R.string.select, R.drawable.ic_select, act = onSelect))
+                        add(MenuEntry(R.string.rename, R.drawable.ic_edit) { onAsk(Asking.Rename(path, file)) })
+                        // A link has no mode of its own: this would change the file behind it.
+                        if (file.mode != null && file.kind != FileKind.LINK) {
+                            add(MenuEntry(R.string.permissions, R.drawable.ic_lock) { onAsk(Asking.Mode(path, file)) })
+                        }
+                        add(
+                            MenuEntry(R.string.delete, R.drawable.ic_delete, isDanger = true) {
+                                onAsk(Asking.Delete(path, listOf(file)))
+                            },
+                        )
+                    },
+                    open,
+                ) { open = false }
             }
-        },
-        modifier = Modifier.combinedClickable(
-            onLongClick = onSelect,
-            onClick = {
-                when {
-                    selected != null -> onSelect()
-                    folder || file.kind == FileKind.LINK -> onOpen()
-                    else -> open = true
-                }
-            },
-        ),
-    )
+        }
+    }
 }
 
 /** `rwxr-xr-x` */
@@ -512,10 +585,12 @@ private fun ModeDialog(file: RemoteFile, onClose: () -> Unit, onDone: (UInt) -> 
 /** What was copied, for as long as it can be pasted. */
 @Composable
 private fun PasteBar(copied: Copied, open: Boolean, onPaste: () -> Unit, onForget: () -> Unit) = Row(
-    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp),
+    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(start = Space.page),
+    Arrangement.spacedBy(Space.gap),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     val count = copied.files.size
+    Glyph(R.drawable.ic_paste)
     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
         val host = copied.browser.host.label
         Text(
@@ -533,12 +608,36 @@ private fun PasteBar(copied: Copied, open: Boolean, onPaste: () -> Unit, onForge
 private fun Transfers(browser: Browser) {
     val transfers by browser.transfers.collectAsStateWithLifecycle()
     if (transfers.isEmpty()) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(stringResource(R.string.transfers), style = MaterialTheme.typography.labelLarge)
+    var open by rememberSaveable { mutableStateOf(true) }
+    val turn by animateFloatAsState(if (open) 0f else 180f)
+    val state = stringResource(if (open) R.string.is_open else R.string.is_closed)
+    var going = 0
+    for (transfer in transfers) key(transfer) {
+        val status by transfer.status.collectAsStateWithLifecycle()
+        if (status !is Transfer.Status.Done && status !is Transfer.Status.Failed && status != Transfer.Status.Exists) going++
+    }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.semantics { stateDescription = state }
+                .padding(start = Space.page, end = Space.small),
+            Arrangement.spacedBy(Space.small),
+            Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.transfers), style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (going > 0) pluralStringResource(R.plurals.transfers_going, going, going) else "",
+                Modifier.weight(1f), MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
+            )
             TextButton({ browser.clearDone() }) { Text(stringResource(R.string.clear_done)) }
+            Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.rotate(turn))
         }
-        LazyColumn(Modifier.heightIn(max = 220.dp)) { items(transfers) { TransferRow(it, browser) } }
+        // Little room is left to the files when a phone is held sideways.
+        AnimatedVisibility(open) {
+            LazyColumn(Modifier.heightIn(max = if (isLow()) 96.dp else 220.dp)) {
+                items(transfers) { TransferRow(it, browser) }
+            }
+        }
     }
 }
 
@@ -546,29 +645,42 @@ private fun Transfers(browser: Browser) {
 private fun TransferRow(transfer: Transfer, browser: Browser) {
     val context = LocalContext.current
     val status by transfer.status.collectAsStateWithLifecycle()
-    val name = when {
-        transfer.source != null -> stringResource(R.string.copying, transfer.name, transfer.source.browser.host.label)
-        transfer.upload -> stringResource(R.string.uploading, transfer.name)
-        else -> stringResource(R.string.downloading, transfer.name)
+    val colors = MaterialTheme.colorScheme
+    val (icon, name) = when {
+        transfer.source != null ->
+            R.drawable.ic_copy to stringResource(R.string.copying, transfer.name, transfer.source.browser.host.label)
+        transfer.upload -> R.drawable.ic_upload to stringResource(R.string.uploading, transfer.name)
+        else -> R.drawable.ic_download to stringResource(R.string.downloading, transfer.name)
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val small = MaterialTheme.typography.bodySmall
+    Row(
+        Modifier.padding(start = Space.page, end = 4.dp), Arrangement.spacedBy(Space.gap), Alignment.CenterVertically,
+    ) {
+        val (sign, tint) = when (status) {
+            Transfer.Status.Done -> R.drawable.ic_check to colors.primary
+            is Transfer.Status.Failed -> R.drawable.ic_warning to colors.error
+            Transfer.Status.Exists -> R.drawable.ic_warning to colors.tertiary
+            else -> icon to colors.onSurfaceVariant
+        }
+        Glyph(sign, size = 20.dp, tint = tint)
+        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            val line = @Composable { text: String, color: Color ->
+                Text(text, color = color, style = MaterialTheme.typography.bodySmall)
+            }
             when (val now = status) {
-                Transfer.Status.Counting -> Text(stringResource(R.string.counting), style = small)
-                Transfer.Status.Waiting -> Text(stringResource(R.string.waiting), style = small)
+                Transfer.Status.Counting -> line(stringResource(R.string.counting), colors.onSurfaceVariant)
+                Transfer.Status.Waiting -> line(stringResource(R.string.waiting), colors.onSurfaceVariant)
                 is Transfer.Status.Running -> {
                     val share = if (now.total > 0) now.bytes.toFloat() / now.total else 0f
                     LinearProgressIndicator({ share.coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(vertical = 4.dp))
                     val size = { it: Long -> Formatter.formatShortFileSize(context, it) }
                     val far = stringResource(R.string.bytes_of, size(now.bytes), size(now.total))
                     val files = if (now.count > 0) pluralStringResource(R.plurals.files_of, now.count, now.files, now.count) else null
-                    Text(listOfNotNull(far, files).joinToString(" · "), style = small)
+                    line(listOfNotNull(far, files).joinToString(" · "), colors.onSurfaceVariant)
                 }
-                Transfer.Status.Done -> Text(stringResource(R.string.transfer_done), style = small)
-                is Transfer.Status.Failed -> Text(now.error, color = MaterialTheme.colorScheme.error, style = small)
-                Transfer.Status.Exists -> Text(stringResource(R.string.exists_there), style = small)
+                Transfer.Status.Done -> line(stringResource(R.string.transfer_done), colors.onSurfaceVariant)
+                is Transfer.Status.Failed -> line(now.error, colors.error)
+                Transfer.Status.Exists -> line(stringResource(R.string.exists_there), colors.tertiary)
             }
         }
         if (status is Transfer.Status.Failed) {
@@ -577,6 +689,6 @@ private fun TransferRow(transfer: Transfer, browser: Browser) {
         if (status == Transfer.Status.Exists) {
             TextButton({ browser.start(transfer, replace = true) }) { Text(stringResource(R.string.replace)) }
         }
-        IconButton({ browser.drop(transfer) }) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) }
+        IconButton({ browser.drop(transfer) }) { Glyph(R.drawable.ic_close, stringResource(R.string.cancel), 20.dp) }
     }
 }
