@@ -56,6 +56,9 @@ val cargoBuild by tasks.registering(Exec::class) {
     val sdk = androidComponents.sdkComponents.sdkDirectory
     val out = layout.buildDirectory.dir("rust/jniLibs")
     doFirst { environment("ANDROID_NDK_HOME", sdk.get().dir("ndk/$ndk").asFile.path) }
+    // The bindings are read off the library's symbols, which the release
+    // profile strips; the Android plugin strips the packaged copy.
+    environment("CARGO_PROFILE_RELEASE_STRIP", "debuginfo")
     commandLine(
         buildList {
             addAll(listOf("cargo", "ndk", "--platform", "29"))
