@@ -1,3 +1,6 @@
+# Only what needs an emulator, and only when it is asked for: by a commit
+# whose message says [emulator], or by hand. Lint, the engine's tests and the
+# app's own run where the app is built, see android/README.md.
 name: Android
 
 on:
@@ -33,20 +36,9 @@ env:
     -Dorg.gradle.internal.repository.initial.backoff=1000
 
 jobs:
-  engine:
-    name: Engine tests
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - run: sudo apt-get update && sudo apt-get install -y openssh-server
-      - run: cargo clippy --locked -p oryxis-mobile --all-targets -- -D warnings
-      - run: cargo test --locked -p oryxis-mobile
-
   app:
-    name: Build and test the app
+    name: Test on an emulator
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -58,14 +50,13 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
-      - name: Install the NDK, cargo-ndk and an SSH server for the tests
+      - name: Install the NDK and cargo-ndk
         run: |
-          sudo apt-get update && sudo apt-get install -y openssh-server
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
           cargo install cargo-ndk --version 4.1.2 --locked
       - name: Build
         working-directory: android
-        run: ./gradlew lintDebug testDebugUnitTest assembleDebug assembleDebugAndroidTest
+        run: ./gradlew assembleDebug assembleDebugAndroidTest
       - uses: actions/upload-artifact@v7
         with:
           name: oryxis-mobile-debug
