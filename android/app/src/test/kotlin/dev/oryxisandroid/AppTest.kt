@@ -41,7 +41,9 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URL
 import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
 import java.time.Duration
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -147,8 +149,10 @@ class AppTest {
         waitFor("the account") { model.ui.value.account != null }
     }
 
-    private fun <T> withGitHub(use: () -> T): T {
-        val played = ProcessBuilder(System.getProperty("play_github"), "47853").start()
+    private fun <T> withGitHub(use: () -> T): T = playing("play_github", "47853", use = use)
+
+    private fun <T> playing(what: String, vararg how: String, use: () -> T): T {
+        val played = ProcessBuilder(System.getProperty(what), *how).start()
         try {
             // It says its address once it listens.
             checkNotNull(played.inputStream.bufferedReader().readLine())
@@ -233,13 +237,69 @@ class AppTest {
         assertEquals(null, model.ui.value.copies!!.backup!!.problem)
     }
 
+    /** The person at the service's page, who agrees to everything. */
+    private fun agreeInTheBrowser() {
+        waitFor("the browser") { model.ui.value.signIn?.page != null }
+        val asked = shadowOf(app.activity).nextStartedActivity
+        assertEquals(Intent.ACTION_VIEW, asked.action)
+        val said = CompletableFuture.supplyAsync { URL(asked.dataString).readText() }
+        waitFor("the way back") { said.isDone }
+        assertTrue(said.get(), "Signed in" in said.get())
+    }
+
+    @Test
+    fun aBackupGoesToDropbox() = playing("play_service", "dropbox", "47854") {
+        createVault()
+        app.onNodeWithText("GitHub").performClick()
+        app.waitForIdle()
+        tap("Dropbox")
+        picture("15-dropbox")
+        type("App key", "my-app-key")
+        app.onNodeWithText("Sign in with the browser").performScrollTo().performClick()
+        waitFor("the wait") { model.ui.value.signIn?.page != null }
+        picture("15-waiting")
+        tap("Cancel")
+        app.waitForIdle()
+        assertEquals(null, model.ui.value.signIn)
+        shadowOf(app.activity).nextStartedActivity
+
+        // The key is still there.
+        app.onNodeWithText("Sign in with the browser").performScrollTo().performClick()
+        agreeInTheBrowser()
+        waitFor("the account") { model.ui.value.account != null }
+        val passphrase = app.onNode(hasText("Backup passphrase") and hasSetTextAction()).fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text
+        type("Type the passphrase again", passphrase)
+        picture("15-folder")
+        tap("Connect")
+        waitFor("the backup") { model.ui.value.page == Page.Recovery && !model.ui.value.busy }
+        app.onNodeWithText("my-app-key").assertExists()
+        app.onNodeWithText("Repository").assertDoesNotExist()
+        picture("15-recovery")
+
+        app.runOnUiThread { model.show(Page.Reconnect) }
+        app.onNodeWithText("Sign in with the browser").performScrollTo().performClick()
+        agreeInTheBrowser()
+        waitFor("the account again") { model.ui.value.account != null }
+        tap("Connect")
+        waitFor("the same backup") { model.ui.value.page == Page.Backup && !model.ui.value.busy }
+        assertEquals(null, model.ui.value.error)
+        picture("15-backup")
+    }
+
     @Test
     fun theRecoverySheetFitsAPage() {
         val page = Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         drawSheet(
             Canvas(page), "Oryxis Mobile recovery sheet",
-            listOf("Repository" to "me/oryxis-sync", "Backup passphrase" to "abcde-fghij-kmnpq-rstuv"),
-            app.activity.getString(R.string.recovery_steps),
+            listOf(
+                "Account" to "Google Drive: somebody.with.a.long.name@example.org",
+                "Client ID" to "a client id as long as the ones that Google hands out, over 2 lines",
+                "Client secret" to "a client secret, as long as one",
+                "Backup folder" to "vault",
+                "Backup passphrase" to "abcde-fghij-kmnpq-rstuv",
+            ),
+            app.activity.getString(R.string.recovery_steps_client, "Google Drive"),
         )
         val file = File(System.getProperty("screens")!!).apply { mkdirs() }.resolve("9-sheet.png")
         file.outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -294,7 +354,8 @@ class AppTest {
 
             // A long press selects the word under it, and Copy takes it.
             tab.text("clear; echo touched-word\n")
-            waitFor("one line") { screenText().trimStart().startsWith("touched-word") }
+            // With the prompt after it, so nothing moves under the finger.
+            waitFor("one line") { screenText().trim().run { startsWith("touched-word") && endsWith("me@box:~#") } }
             val terminal = terminalView(app.activity.window.decorView)!!
             val at = IntArray(2).also(terminal::getLocationInWindow).let { Offset(it[0] + 40f, it[1] + 10f) }
             app.onNode(isRoot()).performTouchInput { down(at) }
@@ -526,6 +587,69 @@ class AppTest {
         app.onNodeWithText("2 selected").assertDoesNotExist()
         waitFor("the deletion") { far.list()!!.toList() == listOf("left alone.txt") && !browser.directory.value.busy }
         assertEquals(null, browser.directory.value.error)
+    }
+
+    @Test
+    fun filesAreCopiedFromOneHostToAnother() = withHost { one ->
+        val key = model.ui.value.library.keys.single()
+        Sshd(files.newFolder("two"), key.publicKey).use { two ->
+            app.runOnUiThread {
+                model.save(
+                    HostDraft(
+                        null, "Other box", "127.0.0.1", two.port.toUShort(), two.user, HostAuth.AUTO, null,
+                        keyId = key.id, identityId = null, group = null, jumpHosts = emptyList(),
+                    ),
+                )
+            }
+            waitFor("both hosts") { model.ui.value.library.hosts.size == 2 && !model.ui.value.busy }
+            val here = files.newFolder("here")
+            here.resolve("tools/deep").mkdirs()
+            here.resolve("tools/run.sh").apply { writeText("#!/bin/sh"); setExecutable(true) }
+            here.resolve("tools/deep/a.txt").writeText("deep down")
+            here.resolve("notes.txt").writeText("new")
+            val there = files.newFolder("there")
+            there.resolve("notes.txt").writeText("old")
+
+            fun browse(host: String, folder: File): Browser {
+                app.runOnUiThread { model.browse(model.ui.value.library.hosts.first { it.label == host }) }
+                waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+                tap("Trust")
+                val browser = model.ui.value.browsers.last()
+                waitFor("the files") { browser.directory.value.path.isNotEmpty() && !browser.directory.value.busy }
+                app.runOnUiThread { browser.open(folder.path) }
+                waitFor("the folder") { browser.directory.value.path == folder.path && !browser.directory.value.busy }
+                return browser
+            }
+
+            val from = browse("Test box", here)
+            app.onNodeWithText("notes.txt").performTouchInput { longClick() }
+            tap("tools")
+            app.onNodeWithContentDescription("Copy").performClick()
+            // Next to itself, under another name.
+            tap("Paste")
+            waitFor("the copies beside") { from.transfers.value.run { size == 2 && all { it.status.value == Transfer.Status.Done } } }
+            assertEquals("new", here.resolve("notes (1).txt").readText())
+            assertEquals("deep down", here.resolve("tools (1)/deep/a.txt").readText())
+
+            app.runOnUiThread { model.show(null as Page?) }
+            val to = browse("Other box", there)
+            picture("16-paste")
+            tap("Paste")
+            waitFor("the folder and the question") {
+                to.transfers.value.map { it.status.value }.toSet() == setOf(Transfer.Status.Done, Transfer.Status.Exists)
+            }
+            picture("16-pasted")
+            assertEquals("old", there.resolve("notes.txt").readText())
+            tap("Replace")
+            waitFor("the end") { to.transfers.value.all { it.status.value == Transfer.Status.Done } }
+            assertEquals("new", there.resolve("notes.txt").readText())
+            assertEquals("deep down", there.resolve("tools/deep/a.txt").readText())
+            assertTrue(there.resolve("tools/run.sh").canExecute())
+            assertTrue(here.resolve("tools/run.sh").exists())
+            assertTrue(Browser.transferFolder(app.activity.application).list()!!.isEmpty())
+            app.runOnUiThread { model.close(from) }
+            assertEquals(null, model.ui.value.copied)
+        }
     }
 
     @Test

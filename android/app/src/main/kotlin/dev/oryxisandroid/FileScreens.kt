@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -72,7 +73,7 @@ private sealed interface Asking {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
+fun Files(browser: Browser, copied: Copied?, model: AppModel, onLeave: () -> Unit) {
     val status by browser.status.collectAsStateWithLifecycle()
     val directory by browser.directory.collectAsStateWithLifecycle()
     var hidden by rememberSaveable { mutableStateOf(false) }
@@ -87,6 +88,7 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
         selecting = true
     }
     val download = rememberDownload(directory.path, browser, model)
+    val copy = { files: List<RemoteFile> -> model.copyFiles(Copied(browser, directory.path, files)) }
 
     BackHandler {
         when {
@@ -113,6 +115,11 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
                         selecting = false
                         names = emptySet()
                     },
+                    onCopy = {
+                        copy(selected)
+                        selecting = false
+                        names = emptySet()
+                    },
                     onDelete = { asking = Asking.Delete(directory.path, selected) },
                 )
                 return@Scaffold
@@ -134,7 +141,12 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
             )
         },
         floatingActionButton = { if (open && !selecting) AddMenu(browser, model) { asking = Asking.NewDirectory(directory.path) } },
-        bottomBar = { Transfers(browser) },
+        bottomBar = {
+            Column {
+                if (copied != null) PasteBar(copied, open, { browser.paste(directory.path, copied) }) { model.copyFiles(null) }
+                Transfers(browser)
+            }
+        },
     ) { insets ->
         Column(Modifier.padding(insets).fillMaxSize()) {
             Box(Modifier.fillMaxWidth()) {
@@ -156,7 +168,7 @@ fun Files(browser: Browser, model: AppModel, onLeave: () -> Unit) {
                     if (open) {
                         DirectoryList(
                             browser, directory, visible, if (selecting) names else null, select,
-                            { download(listOf(it)) },
+                            { download(listOf(it)) }, { copy(listOf(it)) },
                         ) { asking = it }
                     }
                 }
@@ -225,12 +237,18 @@ private fun SelectionTop(
     onClose: () -> Unit,
     onAll: () -> Unit,
     onDownload: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) = TopAppBar(
-    title = { Text(pluralStringResource(R.plurals.selected, count, count)) },
+    title = {
+        Text(pluralStringResource(R.plurals.selected, count, count), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    },
     navigationIcon = { IconButton(onClose) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) } },
     actions = {
         TextButton(onAll) { Text(stringResource(R.string.select_all)) }
+        IconButton(onCopy, enabled = count > 0) {
+            Icon(painterResource(R.drawable.ic_copy), stringResource(R.string.copy))
+        }
         IconButton(onDownload, enabled = count > 0) {
             Icon(painterResource(R.drawable.ic_download), stringResource(R.string.download))
         }
@@ -269,6 +287,7 @@ private fun DirectoryList(
     selected: Set<String>?,
     onSelect: (Set<String>) -> Unit,
     onDownload: (RemoteFile) -> Unit,
+    onCopy: (RemoteFile) -> Unit,
     onAsk: (Asking) -> Unit,
 ) {
     val place = rememberLazyListState()
@@ -296,7 +315,7 @@ private fun DirectoryList(
             FileRow(
                 directory.path, file, selected?.contains(file.name), { browser.open(join(directory.path, file.name)) },
                 { onSelect(if (selected != null && file.name in selected) selected - file.name else selected.orEmpty() + file.name) },
-                onAsk,
+                onAsk, { onCopy(file) },
             ) { onDownload(file) }
         }
         if (files.isEmpty()) {
@@ -315,6 +334,7 @@ private fun FileRow(
     onOpen: () -> Unit,
     onSelect: () -> Unit,
     onAsk: (Asking) -> Unit,
+    onCopy: () -> Unit,
     onDownload: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -352,6 +372,7 @@ private fun FileRow(
                         })
                     }
                     if (file.kind != FileKind.OTHER) item(R.string.download, onDownload)
+                    if (file.kind != FileKind.OTHER) item(R.string.copy, onCopy)
                     item(R.string.select, onSelect)
                     item(R.string.rename) { onAsk(Asking.Rename(path, file)) }
                     // A link has no mode of its own: this would change the file behind it.
@@ -488,6 +509,26 @@ private fun ModeDialog(file: RemoteFile, onClose: () -> Unit, onDone: (UInt) -> 
     )
 }
 
+/** What was copied, for as long as it can be pasted. */
+@Composable
+private fun PasteBar(copied: Copied, open: Boolean, onPaste: () -> Unit, onForget: () -> Unit) = Row(
+    Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    val count = copied.files.size
+    Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+        val host = copied.browser.host.label
+        Text(
+            copied.files.singleOrNull()?.let { stringResource(R.string.copied_one, it.name, host) }
+                ?: pluralStringResource(R.plurals.copied_items, count, count, host),
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(stringResource(R.string.paste_hint), style = MaterialTheme.typography.bodySmall)
+    }
+    TextButton(onPaste, enabled = open) { Text(stringResource(R.string.paste)) }
+    IconButton(onForget) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) }
+}
+
 @Composable
 private fun Transfers(browser: Browser) {
     val transfers by browser.transfers.collectAsStateWithLifecycle()
@@ -505,7 +546,11 @@ private fun Transfers(browser: Browser) {
 private fun TransferRow(transfer: Transfer, browser: Browser) {
     val context = LocalContext.current
     val status by transfer.status.collectAsStateWithLifecycle()
-    val name = stringResource(if (transfer.upload) R.string.uploading else R.string.downloading, transfer.name)
+    val name = when {
+        transfer.source != null -> stringResource(R.string.copying, transfer.name, transfer.source.browser.host.label)
+        transfer.upload -> stringResource(R.string.uploading, transfer.name)
+        else -> stringResource(R.string.downloading, transfer.name)
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -21,8 +21,8 @@ android {
         applicationId = "dev.oryxisandroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.4.1"
+        versionCode = 7
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
@@ -100,8 +100,8 @@ tasks.named("preBuild") { dependsOn(cargoBuild, uniffiBindings, terminalFont, br
 // The local tests run the real engine, built for this computer.
 val hostLibrary by tasks.registering(Exec::class) {
     workingDir = workspace
-    // With the GitHub the tests back up to.
-    commandLine("cargo", "build", "--locked", "-p", "oryxis-mobile", "--lib", "--example", "play_github")
+    // With the services the tests back up to.
+    commandLine("cargo", "build", "--locked", "-p", "oryxis-mobile", "--lib", "--example", "play_github", "--example", "play_service")
 }
 
 tasks.withType<Test>().configureEach {
@@ -112,7 +112,9 @@ tasks.withType<Test>().configureEach {
     jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
     systemProperty("jna.library.path", workspace.resolve("target/debug").path)
     systemProperty("play_github", workspace.resolve("target/debug/examples/play_github").path)
+    systemProperty("play_service", workspace.resolve("target/debug/examples/play_service").path)
     environment("ORYXIS_TEST_GITHUB", "http://127.0.0.1:47853")
+    environment("ORYXIS_TEST_DROPBOX", "http://127.0.0.1:47854")
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
 }
 

@@ -30,7 +30,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import uniffi.oryxis_mobile.BackupAccount
+import uniffi.oryxis_mobile.BackupService
 import uniffi.oryxis_mobile.BackupStatus
+import uniffi.oryxis_mobile.BrowserSignIn
 import uniffi.oryxis_mobile.ConnectPrompts
 import uniffi.oryxis_mobile.Forward
 import uniffi.oryxis_mobile.ForwardDraft
@@ -75,6 +77,9 @@ sealed interface Page {
     data object Restore : Page
     data object Backup : Page
     data object Recovery : Page
+
+    /** Sign in again for the backup that is connected. */
+    data object Reconnect : Page
     data object ExportFile : Page
     data object ImportFile : Page
     data object Sync : Page
@@ -106,6 +111,9 @@ data class Copies(
     val settings: SyncSettings,
 )
 
+/** A sign-in under way; [page] is what the browser has to open. */
+data class SignIn(val service: BackupService, val page: String?)
+
 data class UiState(
     val phase: Phase = Phase.Loading,
     val busy: Boolean = false,
@@ -114,8 +122,10 @@ data class UiState(
     /** `null` until it was read. */
     val copies: Copies? = null,
     val page: Page? = null,
-    /** The GitHub account a backup is being set up with. */
+    /** The account a backup is being set up with. */
     val account: BackupAccount? = null,
+    /** Signing in to that account in the browser. */
+    val signIn: SignIn? = null,
     /** The code this phone shows for another device to pair with. */
     val offer: PairingOffer? = null,
     /** A pairing link that was opened or scanned, not yet agreed to. */
@@ -125,6 +135,8 @@ data class UiState(
     /** The tab in front, or `null` for the main sections. */
     val current: Tab? = null,
     val browsers: List<Browser> = emptyList(),
+    /** Files to paste, chosen in one of [browsers]. */
+    val copied: Copied? = null,
     /** The port forwards that were turned on, by their rule. */
     val forwards: Map<String, ForwardRun> = emptyMap(),
 )
@@ -149,6 +161,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
             combine(statuses) { all -> all.count { it !is Tab.Status.Ended } }
         }
     }.distinctUntilChanged()
+
+    /** The service being signed in to. */
+    val signingIn: Flow<BackupService?> = state.map { it.signIn?.service }.distinctUntilChanged()
 
     private lateinit var vault: MobileVault
 
@@ -189,6 +204,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     fun lock(byHand: Boolean = false) {
         if (state.value.phase != Phase.Open) return
         scanAtOnce = !byHand
+        cancelSignIn()
         vault.lock()
         hearNetwork(false)
         state.update {
@@ -225,13 +241,20 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     private fun lockDelay(): Long {
         val minutes = settings.lockAfterMinutes.value
-        return (if (leavingBriefly) maxOf(minutes, 2) else minutes) * 60_000L
+        val least = when {
+            // A password and a second factor take a while.
+            state.value.signIn != null -> 5
+            leavingBriefly -> 2
+            else -> 0
+        }
+        return maxOf(minutes, least) * 60_000L
     }
 
     // What it holds.
 
     fun show(page: Page?) {
         if (state.value.offer != null) vault.cancelPairing()
+        cancelSignIn()
         state.update { it.copy(page = page, account = null, offer = null, error = null) }
     }
 
@@ -346,6 +369,45 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     fun signIn(token: String, repository: String) = work {
         val account = BackupAccount.github(token, repository)
         state.update { it.copy(account = account) }
+    }
+
+    private var signing: Job? = null
+
+    /** Sign in to a service in the browser. [onPage] opens its page there. */
+    fun signIn(service: BackupService, clientId: String, clientSecret: String?, onPage: (String) -> Unit) {
+        cancelSignIn()
+        // The service this starts keeps the system from pausing the app
+        // while the browser is in front: the answer comes to the app.
+        state.update { it.copy(signIn = SignIn(service, null), error = null) }
+        SessionService.start(app)
+        signing = scope.launch {
+            var error: String? = null
+            var account: BackupAccount? = null
+            try {
+                val done = app.getString(R.string.sign_in_done)
+                val failed = app.getString(R.string.sign_in_failed)
+                BrowserSignIn.start(service, clientId, clientSecret, done, failed).use { signIn ->
+                    state.update { it.copy(signIn = SignIn(service, signIn.page())) }
+                    onPage(signIn.page())
+                    account = withContext(Dispatchers.IO) { signIn.finish() }
+                }
+            } catch (e: MobileException) {
+                error = e.message
+            }
+            state.update { it.copy(signIn = null, account = account, error = error) }
+        }
+    }
+
+    fun cancelSignIn() {
+        signing?.cancel()
+        signing = null
+        state.update { it.copy(signIn = null) }
+    }
+
+    fun reconnectBackup(account: BackupAccount) = work {
+        vault.reconnectBackup(account)
+        refreshCopies()
+        state.update { it.copy(page = Page.Backup, account = null) }
     }
 
     fun connectBackup(account: BackupAccount, folder: String, passphrase: String) = work {
@@ -492,6 +554,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.tabs.forEach { it.disconnect() }
         state.value.browsers.forEach { it.close() }
         state.value.forwards.values.forEach { it.stop() }
+        cancelSignIn()
     }
 
     // Files and port forwards.
@@ -505,6 +568,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         SessionService.start(app)
     }
 
+    /** Keep files to paste, or with `null` forget them. */
+    fun copyFiles(copied: Copied?) = state.update { it.copy(copied = copied) }
+
     fun reconnect(browser: Browser) {
         browser.reconnect()
         SessionService.start(app)
@@ -512,7 +578,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun close(browser: Browser) {
         browser.close()
-        state.update { it.copy(browsers = it.browsers - browser) }
+        state.update {
+            it.copy(browsers = it.browsers - browser, copied = it.copied?.takeIf { copied -> copied.browser !== browser })
+        }
     }
 
     fun start(rule: Forward) {
