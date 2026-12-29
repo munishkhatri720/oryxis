@@ -5,15 +5,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -55,65 +55,69 @@ fun Sync(ui: UiState, model: AppModel, onBack: () -> Unit) {
         R.string.device_sync, ui, onBack, stringResource(R.string.save), draft != saved,
         { model.save(draft) },
     ) {
-        Text(stringResource(R.string.sync_text))
+        Hint(stringResource(R.string.sync_text))
         // The switch acts at once; the fields wait for Save.
-        Toggle(R.string.sync_on, draft.enabled) {
-            draft = draft.copy(enabled = it, secrets = draft.secrets || it)
-            model.save(draft)
-        }
-        if (draft.enabled) SyncFields(draft) { draft = it }
-        if (saved.enabled) {
-            HorizontalDivider()
-            copies.sync.serverError?.takeIf { saved.server.isNotEmpty() }?.let {
-                Text(stringResource(R.string.relay_error, it), color = MaterialTheme.colorScheme.error)
+        FormSection {
+            Toggle(R.string.sync_on, draft.enabled) {
+                draft = draft.copy(enabled = it, secrets = draft.secrets || it)
+                model.save(draft)
             }
-            copies.sync.peers.forEach { PeerRow(it, ui, model) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ model.show(Page.Pair) }) { Text(stringResource(R.string.pair_device)) }
+        }
+        if (saved.enabled) {
+            copies.sync.serverError?.takeIf { saved.server.isNotEmpty() }?.let {
+                Note(stringResource(R.string.relay_error, it), isError = true)
+            }
+            if (copies.sync.peers.isNotEmpty()) {
+                SectionLabel(stringResource(R.string.paired_devices))
+                RowGroup { copies.sync.peers.forEach { PeerRow(it, ui, model) } }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
+                SideButton(R.string.pair_device, R.drawable.ic_add) { model.show(Page.Pair) }
                 if (copies.sync.peers.isNotEmpty()) {
-                    OutlinedButton({ model.syncNow() }, enabled = !copies.sync.working) {
-                        Text(stringResource(R.string.sync_now))
-                    }
+                    SideButton(R.string.sync_now, R.drawable.ic_refresh, !copies.sync.working) { model.syncNow() }
                 }
             }
         }
+        if (draft.enabled) SyncFields(draft) { draft = it }
     }
 }
 
 @Composable
 private fun SyncFields(draft: SyncSettings, onChange: (SyncSettings) -> Unit) {
-    Field(stringResource(R.string.device_name), draft.deviceName) { onChange(draft.copy(deviceName = it)) }
-    Text(stringResource(R.string.relay_text))
-    Field(stringResource(R.string.relay_address), draft.server, keyboard = KeyboardType.Uri) {
-        onChange(draft.copy(server = it))
+    FormSection(R.string.this_phone) {
+        Field(stringResource(R.string.device_name), draft.deviceName) { onChange(draft.copy(deviceName = it)) }
+        Toggle(R.string.sync_secrets, draft.secrets) { onChange(draft.copy(secrets = it)) }
+        Hint(stringResource(R.string.sync_secrets_text))
     }
-    Field(stringResource(R.string.relay_token), draft.token, secret = true) { onChange(draft.copy(token = it)) }
-    Toggle(R.string.sync_secrets, draft.secrets) { onChange(draft.copy(secrets = it)) }
-    Text(stringResource(R.string.sync_secrets_text), style = MaterialTheme.typography.bodySmall)
+    FormSection(R.string.relay) {
+        Hint(stringResource(R.string.relay_text))
+        Field(stringResource(R.string.relay_address), draft.server, keyboard = KeyboardType.Uri) {
+            onChange(draft.copy(server = it))
+        }
+        Field(stringResource(R.string.relay_token), draft.token, secret = true) { onChange(draft.copy(token = it)) }
+    }
 }
 
 @Composable
 private fun Toggle(name: Int, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange),
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange),
     Arrangement.SpaceBetween,
     Alignment.CenterVertically,
 ) {
-    Text(stringResource(name), Modifier.weight(1f))
+    Text(stringResource(name), Modifier.weight(1f).padding(end = Space.gap), style = MaterialTheme.typography.titleMedium)
     Switch(on, null)
 }
 
 @Composable
 private fun PeerRow(peer: Peer, ui: UiState, model: AppModel) {
     var asking by remember { mutableStateOf(false) }
-    ListItem(
-        headlineContent = { Text(peer.name) },
-        supportingContent = {
-            Text(peer.error ?: stringResource(R.string.last_synced, ago(peer.lastSynced)))
-        },
-        trailingContent = {
+    ItemRow(
+        peer.name,
+        icon = { IconTile(R.drawable.ic_devices) },
+        trailing = {
             TextButton({ asking = true }, enabled = !ui.busy) { Text(stringResource(R.string.remove)) }
         },
-    )
+    ) { Text(peer.error ?: stringResource(R.string.last_synced, ago(peer.lastSynced))) }
     if (asking) {
         AlertDialog(
             onDismissRequest = { asking = false },
@@ -134,55 +138,57 @@ private fun PeerRow(peer: Peer, ui: UiState, model: AppModel) {
 fun PairDevice(ui: UiState, model: AppModel) = Form(R.string.pair_device, ui, { model.show(Page.Sync) }) {
     val offer = ui.offer
     if (offer != null) {
-        Text(stringResource(R.string.offer_text))
-        QrCode(offer.link)
-        Text(offer.code, style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
-        OutlinedButton({ model.copy(offer.link) }) { Text(stringResource(R.string.copy_link)) }
+        Hint(stringResource(R.string.offer_text))
+        Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Space.page), Alignment.CenterHorizontally) {
+            QrCode(offer.link)
+            Text(offer.code, style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
+            SideButton(R.string.copy_link, R.drawable.ic_copy) { model.copy(offer.link) }
+        }
         return@Form
     }
-    Text(stringResource(R.string.pair_text))
     val scanner = rememberLauncherForActivityResult(ScanContract()) { it.contents?.let(model::follow) }
     val prompt = stringResource(R.string.scan_prompt)
-    Button({
-        model.leavingBriefly = true
-        scanner.launch(
-            ScanOptions()
-                .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt(prompt)
-                .setBeepEnabled(false)
-                .setOrientationLocked(false),
-        )
-    }, enabled = !ui.busy) { Text(stringResource(R.string.scan_code)) }
-
-    var link by remember { mutableStateOf("") }
-    Field(stringResource(R.string.pairing_link), link) { link = it }
-    OutlinedButton({ model.pairWith(link) }, enabled = !ui.busy && link.isNotBlank()) {
-        Text(stringResource(R.string.pair))
+    FormSection {
+        Text(stringResource(R.string.pair_text))
+        SideButton(R.string.scan_code, R.drawable.ic_scan, !ui.busy) {
+            model.leavingBriefly = true
+            scanner.launch(
+                ScanOptions()
+                    .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    .setPrompt(prompt)
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false),
+            )
+        }
+        var link by remember { mutableStateOf("") }
+        Field(stringResource(R.string.pairing_link), link) { link = it }
+        OutlinedButton({ model.pairWith(link) }, enabled = !ui.busy && link.isNotBlank()) {
+            Text(stringResource(R.string.pair))
+        }
     }
 
     val nearby = ui.copies?.sync?.nearby.orEmpty()
     if (nearby.isNotEmpty()) {
-        HorizontalDivider()
-        Text(stringResource(R.string.nearby_text))
-        var address by remember(nearby) { mutableStateOf(nearby.singleOrNull()) }
-        var code by remember { mutableStateOf("") }
-        Choice(stringResource(R.string.nearby), address, nearby, { it }) { address = it }
-        Field(stringResource(R.string.pairing_code), code, keyboard = KeyboardType.Number) { code = it }
-        OutlinedButton(
-            { address?.let { model.pairNearby(it, code) } },
-            enabled = !ui.busy && address != null && code.isNotBlank(),
-        ) { Text(stringResource(R.string.pair)) }
+        FormSection(R.string.nearby_devices) {
+            Hint(stringResource(R.string.nearby_text))
+            var address by remember(nearby) { mutableStateOf(nearby.singleOrNull()) }
+            var code by remember { mutableStateOf("") }
+            Choice(stringResource(R.string.nearby), address, nearby, { it }) { address = it }
+            Field(stringResource(R.string.pairing_code), code, keyboard = KeyboardType.Number) { code = it }
+            OutlinedButton(
+                { address?.let { model.pairNearby(it, code) } },
+                enabled = !ui.busy && address != null && code.isNotBlank(),
+            ) { Text(stringResource(R.string.pair)) }
+        }
     }
-
-    HorizontalDivider()
-    OutlinedButton({ model.offerPairing() }, enabled = !ui.busy) { Text(stringResource(R.string.show_code)) }
+    SideButton(R.string.show_code, R.drawable.ic_scan, !ui.busy) { model.offerPairing() }
 }
 
 @Composable
 private fun QrCode(text: String) {
     val code = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0) }
     // Dark on light with a margin, or many scanners do not see it.
-    Canvas(Modifier.background(Color.White).padding(8.dp).size(220.dp)) {
+    Canvas(Modifier.background(Color.White, MaterialTheme.shapes.medium).padding(12.dp).size(220.dp)) {
         val cell = size.width / code.width
         for (y in 0 until code.height) {
             for (x in 0 until code.width) {

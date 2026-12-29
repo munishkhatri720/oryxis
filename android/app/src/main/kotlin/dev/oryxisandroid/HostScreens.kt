@@ -1,156 +1,328 @@
 package dev.oryxisandroid
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uniffi.oryxis_mobile.Host
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
 
-fun LazyListScope.header(text: @Composable () -> String) = item {
-    Text(
-        text(),
-        Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-        color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.labelLarge,
-    )
-}
-
 @Composable
-fun Hosts(ui: UiState, model: AppModel) {
+fun Hosts(ui: UiState, model: AppModel, closed: MutableSet<String>) {
     var query by rememberSaveable { mutableStateOf("") }
+    // By its id: it may be edited or deleted elsewhere while its menu is open.
+    var chosen by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<Host?>(null) }
     val hosts = ui.library.hosts
     val found = remember(hosts, query) {
         val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
         hosts.filter { host ->
             val text = listOfNotNull(host.label, host.hostname, host.username, host.group).joinToString(" ").lowercase()
             words.all { it in text }
-        }.groupBy { it.group.orEmpty() }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
+        }.groupBy { it.group.orEmpty() }.toSortedMap(String.CASE_INSENSITIVE_ORDER.then(naturalOrder()))
     }
-    LazyColumn {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.button)) {
+        if (hosts.isNotEmpty()) item { SearchField(query) { query = it } }
         ui.copies?.let { item { BackupWarning(it, model) } }
-        if (ui.tabs.isNotEmpty() || ui.browsers.isNotEmpty() || ui.desktops.isNotEmpty()) {
-            header { stringResource(R.string.open_sessions) }
-            items(ui.tabs) { tab ->
-                val status by tab.status.collectAsStateWithLifecycle()
-                SessionRow(tab.host, status, R.drawable.ic_terminal, { model.show(tab) }) { model.close(tab) }
-            }
-            items(ui.browsers) { browser ->
-                val status by browser.status.collectAsStateWithLifecycle()
-                SessionRow(browser.host, status, R.drawable.ic_folder, { model.show(Page.Files(browser)) }) {
-                    model.close(browser)
-                }
-            }
-            openDesktops(ui, model)
-        }
         if (hosts.isEmpty()) {
-            item { Text(stringResource(R.string.no_hosts), Modifier.padding(16.dp)) }
-        } else {
             item {
-                OutlinedTextField(
-                    query,
-                    { query = it },
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    placeholder = { Text(stringResource(R.string.search)) },
-                    leadingIcon = { Icon(Icons.Filled.Search, null) },
-                    singleLine = true,
-                )
+                val add = stringResource(R.string.add_host)
+                EmptyState(R.string.no_hosts, R.string.no_hosts_text, add, { model.show(Page.EditHost(null)) }) { ServerPicture() }
             }
+        } else if (found.isEmpty()) {
+            item { EmptyState(R.string.nothing_found, R.string.nothing_found_text) { Picture(R.drawable.ic_server) } }
         }
         found.forEach { (group, members) ->
-            if (group.isNotEmpty()) header { group }
-            items(members, key = { it.id }) { host ->
-                host.desktop?.let { DesktopRow(host, it, model) } ?: HostRow(host, model)
+            // Whoever searches wants to see what was found.
+            val open = query.isNotBlank() || group !in closed
+            if (group.isNotEmpty()) {
+                item(key = "group $group") {
+                    GroupHeader(group, members.size, open, Modifier.animateItem()) {
+                        if (group in closed) closed -= group else closed += group
+                    }
+                }
+            }
+            if (open || group.isEmpty()) {
+                rows(members, { it.id }) { host, shape -> HostRow(host, shape, ui, model) { chosen = host.id } }
+            }
+        }
+    }
+    hosts.find { it.id == chosen }?.let { host ->
+        HostSheet(host, hostActions(host, ui, model) { deleting = host }) { chosen = null }
+    }
+    deleting?.let { host ->
+        ConfirmDelete(host.label, { deleting = null }) {
+            deleting = null
+            model.delete(host)
+        }
+    }
+}
+
+/** What can be done with a host, from the top of its menu down. */
+private fun hostActions(host: Host, ui: UiState, model: AppModel, onDelete: () -> Unit): List<MenuEntry> = buildList {
+    if (host.desktop != null) return desktopActions(host, model, onDelete)
+    // The editor knows SSH hosts only and would lose what it hides.
+    if (!host.supported) return@buildList
+    ui.tabs.lastOrNull { it.host.id == host.id && it.status.value == Tab.Status.Open }?.let { tab ->
+        add(MenuEntry(R.string.back_to_shell, R.drawable.ic_session) { model.show(tab) })
+    }
+    add(MenuEntry(R.string.connect, R.drawable.ic_terminal) { model.connect(host) })
+    add(MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(host) })
+    add(MenuEntry(R.string.edit, R.drawable.ic_edit) { model.show(Page.EditHost(host)) })
+    add(MenuEntry(R.string.duplicate, R.drawable.ic_copy) { model.show(Page.EditHost(null, copyOf = host)) })
+    add(MenuEntry(R.string.delete, R.drawable.ic_delete, isDanger = true, act = onDelete))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HostSheet(host: Host, actions: List<MenuEntry>, onClose: () -> Unit) = ModalBottomSheet(onClose) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = Space.gap)) {
+        Row(
+            Modifier.padding(horizontal = 24.dp).padding(bottom = Space.gap),
+            Arrangement.spacedBy(Space.page),
+            Alignment.CenterVertically,
+        ) {
+            HostIcon(host)
+            Column {
+                Text(host.label, style = MaterialTheme.typography.titleLarge)
+                Quiet { Text(address(host)) }
+            }
+        }
+        HorizontalDivider()
+        actions.forEach { entry ->
+            val color = MaterialTheme.colorScheme.run { if (entry.isDanger) error else onSurface }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(role = Role.Button) {
+                        onClose()
+                        entry.act()
+                    }
+                    .heightIn(min = 54.dp)
+                    .padding(horizontal = 34.dp),
+                Arrangement.spacedBy(26.dp),
+                Alignment.CenterVertically,
+            ) {
+                Glyph(entry.icon, tint = if (entry.isDanger) color else MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(entry.name), color = color, style = MaterialTheme.typography.bodyLarge)
             }
         }
     }
 }
 
 @Composable
-fun SessionRow(host: Host, status: Tab.Status, icon: Int, onOpen: () -> Unit, onClose: () -> Unit) = ListItem(
-    headlineContent = { Text(host.label) },
-    supportingContent = {
-        when (status) {
-            Tab.Status.Connecting -> Text(stringResource(R.string.connecting, host.hostname))
-            Tab.Status.Open -> Text(address(host))
-            is Tab.Status.Ended -> Text(status.error ?: stringResource(R.string.session_ended))
-        }
+private fun SearchField(query: String, onChange: (String) -> Unit) = TextField(
+    query,
+    onChange,
+    Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 4.dp, bottom = Space.small),
+    placeholder = { Text(stringResource(R.string.search)) },
+    leadingIcon = { Icon(Icons.Filled.Search, null) },
+    trailingIcon = if (query.isEmpty()) null else {
+        { IconButton({ onChange("") }) { Icon(Icons.Filled.Close, stringResource(R.string.clear_search)) } }
     },
-    leadingContent = { Icon(painterResource(icon), null) },
-    trailingContent = { IconButton(onClose) { Icon(Icons.Filled.Close, stringResource(R.string.close)) } },
-    modifier = Modifier.clickable(onClick = onOpen),
+    singleLine = true,
+    shape = CircleShape,
+    colors = MaterialTheme.colorScheme.run {
+        TextFieldDefaults.colors(
+            focusedContainerColor = surfaceContainerHigh, unfocusedContainerColor = surfaceContainerHigh,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+        )
+    },
 )
 
-private fun address(host: Host) = buildString {
+/** A group of hosts, folded up or open. */
+@Composable
+private fun GroupHeader(name: String, count: Int, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val turn by animateFloatAsState(if (open) 0f else -90f)
+    val state = stringResource(if (open) R.string.is_open else R.string.is_closed)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = Space.small)
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .semantics {
+                heading()
+                stateDescription = state
+            }
+            .heightIn(min = 48.dp)
+            .padding(horizontal = Space.gap),
+        Arrangement.spacedBy(Space.small),
+        Alignment.CenterVertically,
+    ) {
+        Text(
+            name, Modifier.weight(1f), MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(count.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.rotate(turn), MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** `user@address`, and the port when it is an unusual one. */
+fun address(host: Host) = buildString {
     host.username?.let { append(it).append('@') }
     append(host.hostname)
     if (host.port.toInt() != 22) append(':').append(host.port.toInt())
 }
 
 @Composable
-private fun HostRow(host: Host, model: AppModel) = ListItem(
-    headlineContent = { Text(host.label) },
-    supportingContent = {
-        Text(if (host.supported) address(host) else stringResource(R.string.unsupported))
+private fun HostRow(host: Host, shape: Shape, ui: UiState, model: AppModel, onMore: () -> Unit) = ItemRow(
+    host.label,
+    shape,
+    icon = { HostIconWithDot(host, ui.tabs) },
+    enabled = usable(host),
+    onLongClick = if (usable(host)) onMore else null,
+    onClick = { if (host.desktop != null) model.openDesktop(host) else model.connect(host) },
+    trailing = if (!usable(host)) null else {
+        { IconButton(onMore) { Icon(Icons.Filled.MoreVert, stringResource(R.string.actions_for, host.label)) } }
     },
-    leadingContent = { HostIcon(host) },
-    trailingContent = {
-        // The editor knows SSH hosts only and would lose what it hides.
-        if (host.supported) {
-            Row {
-                IconButton({ model.browse(host) }) {
-                    Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files))
-                }
-                IconButton({ model.show(Page.EditHost(host)) }) {
-                    Icon(Icons.Filled.Edit, stringResource(R.string.edit))
-                }
-            }
+) {
+    Text(
+        host.desktop?.let { desktopAddress(host, it) } ?: if (host.supported) address(host) else stringResource(R.string.unsupported),
+        maxLines = 2, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** The host's logo, with a dot while a shell is open on it. */
+@Composable
+private fun HostIconWithDot(host: Host, tabs: List<Tab>) = Box {
+    HostIcon(host)
+    var connected = false
+    for (tab in tabs) if (tab.host.id == host.id) {
+        key(tab) {
+            val status by tab.status.collectAsStateWithLifecycle()
+            if (status == Tab.Status.Open) connected = true
         }
-    },
-    modifier = Modifier.clickable(enabled = host.supported) { model.connect(host) },
-)
+    }
+    if (connected) {
+        val name = stringResource(R.string.connected)
+        Box(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .offset(4.dp, 4.dp)
+                .size(16.dp)
+                // A ring of the row's own colour around it.
+                .background(MaterialTheme.colorScheme.surfaceContainerLow, CircleShape)
+                .padding(3.dp)
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                .semantics { contentDescription = name },
+        )
+    }
+}
+
+/** Two servers and the window of a shell: there is nothing here yet. */
+@Composable
+private fun ServerPicture() {
+    val colors = MaterialTheme.colorScheme
+    Canvas(Modifier.size(208.dp, 148.dp)) {
+        val u = size.width / 208
+        fun box(x: Float, y: Float, w: Float, h: Float, round: Float, fill: Color, edge: Color) {
+            val corner = CornerRadius(round * u)
+            drawRoundRect(fill, Offset(x * u, y * u), Size(w * u, h * u), corner)
+            drawRoundRect(edge, Offset(x * u, y * u), Size(w * u, h * u), corner, style = Stroke(1.5f * u))
+        }
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float, color: Color, width: Float) =
+            drawLine(color, Offset(x1 * u, y1 * u), Offset(x2 * u, y2 * u), width * u, StrokeCap.Round)
+        fun dot(x: Float, y: Float, color: Color, r: Float = 3f) = drawCircle(color, r * u, Offset(x * u, y * u))
+
+        drawOval(colors.primaryContainer.copy(alpha = 0.35f), Offset(14 * u, 8 * u), Size(180 * u, 138 * u))
+        for (y in listOf(94f, 119f)) {
+            box(38f, y, 132f, 21f, 6f, colors.surfaceContainerHigh, colors.outlineVariant)
+            dot(50f, y + 10.5f, colors.primary)
+            dot(60f, y + 10.5f, if (y < 100f) colors.primary else colors.tertiary)
+            line(122f, y + 10.5f, 158f, y + 10.5f, colors.outline, 2.5f)
+        }
+        box(56f, 16f, 112f, 72f, 10f, colors.surfaceContainerLow, colors.primary.copy(alpha = 0.6f))
+        for (x in listOf(67f, 76f, 85f)) dot(x, 27f, colors.outlineVariant, 2.6f)
+        line(57f, 37f, 167f, 37f, colors.outlineVariant, 1.2f)
+        line(74f, 49f, 85f, 58f, colors.primary, 5f)
+        line(85f, 58f, 74f, 67f, colors.primary, 5f)
+        line(94f, 70f, 114f, 70f, colors.onSurfaceVariant, 5f)
+        dot(186f, 40f, colors.primary, 3f)
+        dot(26f, 66f, colors.tertiary, 4f)
+        dot(180f, 74f, colors.outlineVariant, 3f)
+    }
+}
 
 @Composable
-fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
+fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, copyOf: Host? = null) {
     val library = ui.library
-    var label by remember { mutableStateOf(host?.label.orEmpty()) }
-    var address by remember { mutableStateOf(host?.hostname.orEmpty()) }
-    var port by remember { mutableStateOf((host?.port ?: 22u).toString()) }
-    var username by remember { mutableStateOf(host?.username.orEmpty()) }
+    // What the form starts with.
+    val from = host ?: copyOf
+    val copied = copyOf?.let { stringResource(R.string.copy_of, it.label) }
+    var label by remember { mutableStateOf(copied ?: host?.label.orEmpty()) }
+    var address by remember { mutableStateOf(from?.hostname.orEmpty()) }
+    var port by remember { mutableStateOf((from?.port ?: 22u).toString()) }
+    var username by remember { mutableStateOf(from?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
     var hasPassword by remember { mutableStateOf(host?.hasPassword == true) }
-    var key by remember { mutableStateOf(host?.keyId) }
-    var identity by remember { mutableStateOf(host?.identityId) }
-    var group by remember { mutableStateOf(host?.group.orEmpty()) }
-    var jumps by remember { mutableStateOf(host?.jumpHosts.orEmpty()) }
+    var key by remember { mutableStateOf(from?.keyId) }
+    var identity by remember { mutableStateOf(from?.identityId) }
+    var group by remember { mutableStateOf(from?.group.orEmpty()) }
+    var jumps by remember { mutableStateOf(from?.jumpHosts.orEmpty()) }
     var addingKey by remember { mutableStateOf<Page?>(null) }
     if (addingKey != null) {
         AddKey(addingKey!!, ui, model, { addingKey = null }) { key = it }
@@ -167,7 +339,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
         onDone = {
             // A host keeps the method it came with, until it is given a
             // login that method would ignore.
-            val given = key != host?.keyId || password.isNotEmpty()
+            val given = key != from?.keyId || password.isNotEmpty()
             model.save(
                 HostDraft(
                     id = host?.id,
@@ -175,7 +347,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
                     hostname = address,
                     port = portNumber ?: 22u,
                     username = username,
-                    auth = if (host == null || given) HostAuth.AUTO else host.auth,
+                    auth = if (from == null || given) HostAuth.AUTO else from.auth,
                     password = password.ifEmpty { if (host?.hasPassword == true && !hasPassword) "" else null },
                     keyId = key,
                     identityId = identity,
@@ -185,50 +357,65 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit) {
             )
         },
     ) {
-        if (host == null) {
-            TextButton({ model.show(Page.EditDesktop(null)) }) { Text(stringResource(R.string.new_desktop_instead)) }
+        if (host == null && copyOf == null) {
+            SideButton(R.string.new_desktop_instead, R.drawable.ic_desktop) { model.show(Page.EditDesktop(null)) }
         }
-        Field(stringResource(R.string.address), address, keyboard = KeyboardType.Uri) { address = it }
-        Field(stringResource(R.string.name), label) { label = it }
-        Field(stringResource(R.string.port), port, keyboard = KeyboardType.Number) { port = it }
-        if (library.identities.isNotEmpty() || identity != null) {
-            Choice(
-                stringResource(R.string.identity),
-                library.identities.find { it.id == identity },
-                library.identities,
-                { it.label },
-                stringResource(R.string.none),
-            ) { identity = it?.id }
-        }
-        // An identity brings its own login.
-        if (identity == null) {
-            Field(stringResource(R.string.username), username) { username = it }
-            val label = if (hasPassword) R.string.saved_password else R.string.password
-            Field(stringResource(label), password, secret = true) { password = it }
-            if (hasPassword) {
-                TextButton({ hasPassword = false }) { Text(stringResource(R.string.forget_password)) }
-            } else {
-                Text(stringResource(R.string.ask_password), style = MaterialTheme.typography.bodySmall)
+        FormSection(R.string.server) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
+                Field(
+                    stringResource(R.string.address), address, keyboard = KeyboardType.Uri, modifier = Modifier.weight(1f),
+                ) { address = it }
+                Field(
+                    stringResource(R.string.port), port, keyboard = KeyboardType.Number, modifier = Modifier.width(96.dp),
+                ) { port = it }
             }
-            KeyChoice(key, ui, model, { addingKey = it }) { key = it }
-        }
-        Field(stringResource(R.string.group), group) { group = it }
-        val suggested = library.groups.filter { it.contains(group, ignoreCase = true) && it != group }.take(4)
-        suggested.forEach { TextButton({ group = it }) { Text(it) } }
-
-        Text(stringResource(R.string.jump_hosts), style = MaterialTheme.typography.labelLarge)
-        Text(stringResource(R.string.jump_hosts_text), style = MaterialTheme.typography.bodySmall)
-        jumps.forEach { id ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val name = library.hosts.find { it.id == id }?.label ?: stringResource(R.string.missing_host)
-                Text(name, Modifier.weight(1f))
-                IconButton({ jumps = jumps - id }) { Icon(Icons.Filled.Close, stringResource(R.string.delete)) }
+            if (portNumber == null) Note(stringResource(R.string.bad_port), isError = true)
+            Field(stringResource(R.string.name), label) { label = it }
+            Field(stringResource(R.string.group), group) { group = it }
+            val suggested = library.groups.filter { it.contains(group, ignoreCase = true) && it != group }.take(4)
+            if (suggested.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
+                    suggested.forEach { SuggestionChip({ group = it }, { Text(it) }) }
+                }
             }
         }
-        val others = library.hosts.filter { it.supported && it.id != host?.id && it.id !in jumps }
-        if (others.isNotEmpty()) {
-            Choice(stringResource(R.string.add_jump_host), null, others, { it.label }) { hop ->
-                if (hop != null) jumps = jumps + hop.id
+        FormSection(R.string.login) {
+            if (library.identities.isNotEmpty() || identity != null) {
+                Choice(
+                    stringResource(R.string.identity),
+                    library.identities.find { it.id == identity },
+                    library.identities,
+                    { it.label },
+                    stringResource(R.string.none),
+                ) { identity = it?.id }
+            }
+            // An identity brings its own login.
+            if (identity == null) {
+                Field(stringResource(R.string.username), username) { username = it }
+                Field(
+                    stringResource(if (hasPassword) R.string.saved_password else R.string.password), password, secret = true,
+                    help = if (hasPassword) null else stringResource(R.string.ask_password),
+                ) { password = it }
+                if (hasPassword) TextButton({ hasPassword = false }) { Text(stringResource(R.string.forget_password)) }
+                if (copyOf?.hasPassword == true) Note(stringResource(R.string.password_not_copied))
+                KeyChoice(key, ui, model, { addingKey = it }) { key = it }
+            }
+        }
+        Advanced(open = jumps.isNotEmpty()) {
+            Text(stringResource(R.string.jump_hosts), style = MaterialTheme.typography.titleSmall)
+            Hint(stringResource(R.string.jump_hosts_text))
+            jumps.forEach { id ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    val name = library.hosts.find { it.id == id }?.label ?: stringResource(R.string.missing_host)
+                    Text(name, Modifier.weight(1f))
+                    IconButton({ jumps = jumps - id }) { Icon(Icons.Filled.Close, stringResource(R.string.delete)) }
+                }
+            }
+            val others = library.hosts.filter { it.supported && it.id != host?.id && it.id !in jumps }
+            if (others.isNotEmpty()) {
+                Choice(stringResource(R.string.add_jump_host), null, others, { it.label }) { hop ->
+                    if (hop != null) jumps = jumps + hop.id
+                }
             }
         }
         if (host != null) DeleteButton(host.label, !ui.busy) { model.delete(host) }

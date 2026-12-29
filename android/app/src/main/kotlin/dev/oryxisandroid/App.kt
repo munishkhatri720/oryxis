@@ -1,30 +1,45 @@
 package dev.oryxisandroid
 
+import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,33 +49,56 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import uniffi.oryxis_mobile.HostKeyDecision
 
-private enum class Section(@StringRes val title: Int, val icon: ImageVector?) {
-    Hosts(R.string.hosts, Icons.Filled.Home),
-    Keys(R.string.keys, Icons.Filled.Person),
-    Snippets(R.string.snippets, Icons.AutoMirrored.Filled.List),
-    Forwards(R.string.forwards, null),
-    Settings(R.string.settings, Icons.Filled.Settings),
+private enum class Place(@StringRes val title: Int, @DrawableRes val icon: Int) {
+    // The bottom bar.
+    Hosts(R.string.hosts, R.drawable.ic_server),
+    Sessions(R.string.sessions, R.drawable.ic_session),
+    Snippets(R.string.snippets, R.drawable.ic_snippet),
+
+    // Behind the three dots.
+    Keys(R.string.keys, R.drawable.ic_key),
+    Forwards(R.string.forwards, R.drawable.ic_forward),
+    Settings(R.string.settings, R.drawable.ic_settings);
+
+    companion object {
+        val tabs = listOf(Hosts, Sessions, Snippets)
+        val others = listOf(Keys, Forwards, Settings)
+    }
+}
+
+/** What is in front. */
+private data class Shown(val ui: UiState, val tab: Place, val over: Place?) {
+    /** The same for as long as it is the same screen. */
+    val screen: Any get() = ui.page ?: if (ui.current != null) "shell" else over ?: "tabs"
+    val depth get() = if (ui.page != null || ui.current != null) 2 else if (over != null) 1 else 0
 }
 
 @Composable
 fun App(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
+    val inShell = ui.phase == Phase.Open &&
+        (ui.page is Page.Desktop || ui.page == null && ui.current != null)
+    // A shell or a remote desktop is dark in every theme.
+    SystemBars(dark = inShell || MaterialTheme.colorScheme.background.luminance() < 0.5f)
     Surface(Modifier.fillMaxSize()) {
+        // Never faded: what a vault held is gone from the screen at once.
         when (ui.phase) {
             // Empty for a moment; for good only if the vault cannot be opened.
-            Phase.Loading -> Column(Modifier.safeDrawingPadding()) { ui.error?.let { Text(it, Modifier.padding(16.dp)) } }
+            Phase.Loading -> Column(Modifier.safeDrawingPadding()) { ui.error?.let { Note(it, isError = true, Modifier.padding(16.dp)) } }
             Phase.Create -> if (ui.page == Page.Restore) {
                 Restore(ui, model) { model.show(null as Page?) }
             } else {
@@ -74,16 +112,49 @@ fun App(model: AppModel) {
 
 @Composable
 private fun OpenVault(ui: UiState, model: AppModel) {
-    // Kept here, so a form or a shell returns to the section it left.
-    var section by rememberSaveable { mutableStateOf(Section.Hosts) }
+    // Kept here, so a form or a shell returns to the place it left.
+    var tab by rememberSaveable { mutableStateOf(Place.Hosts) }
+    var over by rememberSaveable { mutableStateOf<Place?>(null) }
+    val closed = remember { mutableStateSetOf<String>() }
+    val places = rememberSaveableStateHolder()
+    // The system's setting to remove animations ends these at once.
+    AnimatedContent(
+        Shown(ui, tab, over),
+        transitionSpec = {
+            val way = if (targetState.depth >= initialState.depth) 1 else -1
+            (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { way * it / 12 }) togetherWith
+                (fadeOut(tween(120)) + slideOutHorizontally(tween(220)) { -way * it / 12 }) using null
+        },
+        contentKey = { it.screen },
+    ) { shown ->
+        when (val page = shown.ui.page) {
+            null -> if (shown.ui.current != null) {
+                TerminalScreen(shown.ui.current, shown.ui, model)
+            } else if (shown.over != null) {
+                places.SaveableStateProvider(shown.over) { Other(shown.over, shown.ui, model) { over = null } }
+            } else {
+                Tabs(shown.tab, shown.ui, model, places, closed, { tab = it }) { over = it }
+            }
+            else -> PageScreen(page, shown.ui, model)
+        }
+    }
+    when (val question = ui.question) {
+        is Question.HostKey -> HostKeyDialog(question)
+        is Question.Login -> LoginDialog(question)
+        is Question.Unencrypted -> UnencryptedDialog(question)
+        null -> if (ui.link != null) LinkDialog(model)
+    }
+}
+
+@Composable
+private fun PageScreen(page: Page, ui: UiState, model: AppModel) {
     val back = { model.show(null as Page?) }
-    val tab = ui.current
-    when (val page = ui.page) {
-        is Page.EditHost -> EditHost(page.host, ui, model, back)
+    when (page) {
+        is Page.EditHost -> EditHost(page.host, ui, model, back, page.copyOf)
         is Page.EditIdentity -> EditIdentity(page.identity, ui, model, back)
         is Page.EditSnippet -> EditSnippet(page.snippet, ui, model, back)
         is Page.EditForward -> EditForward(page.rule, ui, model, back)
-        is Page.EditDesktop -> EditDesktop(page.host, ui, model, back)
+        is Page.EditDesktop -> EditDesktop(page.host, ui, model, back, page.copyOf)
         is Page.Desktop -> DesktopScreen(page.desktop, model)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
         Page.GenerateKey -> GenerateKey(ui, model, back)
@@ -98,84 +169,137 @@ private fun OpenVault(ui: UiState, model: AppModel) {
         Page.Pair -> PairDevice(ui, model)
         // Only for a phone without a vault.
         Page.Restore -> Unit
-        null -> if (tab != null) TerminalScreen(tab, ui, model) else Sections(section, { section = it }, ui, model)
-    }
-    when (val question = ui.question) {
-        is Question.HostKey -> HostKeyDialog(question)
-        is Question.Login -> LoginDialog(question)
-        is Question.Unencrypted -> UnencryptedDialog(question)
-        null -> if (ui.link != null) LinkDialog(model)
     }
 }
 
+/** What the bottom bar leads to. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Sections(section: Section, onSection: (Section) -> Unit, ui: UiState, model: AppModel) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(section.title)) },
-                actions = {
-                    IconButton({ model.lock(byHand = true) }) { Icon(Icons.Filled.Lock, stringResource(R.string.lock)) }
-                },
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                Section.entries.forEach {
-                    NavigationBarItem(
-                        selected = it == section,
-                        onClick = { onSection(it) },
-                        icon = {
-                            if (it.icon != null) Icon(it.icon, null) else Icon(painterResource(R.drawable.ic_forward), null)
-                        },
-                        label = { Text(stringResource(it.title)) },
-                    )
+private fun Tabs(
+    tab: Place,
+    ui: UiState,
+    model: AppModel,
+    places: SaveableStateHolder,
+    /** The groups of hosts that were folded up. */
+    closed: MutableSet<String>,
+    onTab: (Place) -> Unit,
+    onOther: (Place) -> Unit,
+) {
+    BackHandler(tab != Place.Hosts) { onTab(Place.Hosts) }
+    val low = isLow()
+    val open = ui.tabs.size + ui.browsers.size + ui.desktops.size
+    val icon = @Composable { place: Place ->
+        BadgedBox({
+            if (place == Place.Sessions && open > 0) {
+                Badge(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary) {
+                    Text(open.toString())
                 }
             }
-        },
+        }) { Glyph(place.icon) }
+    }
+    Row {
+        if (low) {
+            NavigationRail(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                Place.tabs.forEach {
+                    NavigationRailItem(it == tab, { onTab(it) }, { icon(it) }, label = { Text(stringResource(it.title)) })
+                }
+            }
+        }
+        Scaffold(
+            if (low) Modifier.consumeWindowInsets(WindowInsets.safeDrawing.only(WindowInsetsSides.Start)) else Modifier,
+            topBar = {
+                TopAppBar(
+                    title = { Text(stringResource(tab.title)) },
+                    navigationIcon = {
+                        Box(Modifier.padding(start = Space.gap, end = Space.small)) { Mark(32.dp) }
+                    },
+                    actions = {
+                        MoreMenu(
+                            Place.others.map { MenuEntry(it.title, it.icon) { onOther(it) } } +
+                                MenuEntry(R.string.lock_the_app, R.drawable.ic_lock) { model.lock(byHand = true) },
+                        )
+                    },
+                    expandedHeight = if (low) 48.dp else 64.dp,
+                )
+            },
+            bottomBar = {
+                if (!low) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                        Place.tabs.forEach {
+                            NavigationBarItem(it == tab, { onTab(it) }, { icon(it) }, label = { Text(stringResource(it.title)) })
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                // An empty list has a button of its own.
+                val library = ui.library
+                if (tab == Place.Hosts && library.hosts.isNotEmpty()) AddButton { model.show(Page.EditHost(null)) }
+                if (tab == Place.Snippets && library.snippets.isNotEmpty()) AddButton { model.show(Page.EditSnippet(null)) }
+            },
+            contentWindowInsets = WindowInsets.safeDrawing,
+        ) { insets ->
+            Column(Modifier.padding(insets).consumeWindowInsets(insets)) {
+                Status(ui)
+                Crossfade(tab) { place ->
+                    places.SaveableStateProvider(place) {
+                        when (place) {
+                            Place.Sessions -> Sessions(ui, model) { onTab(Place.Hosts) }
+                            Place.Snippets -> Snippets(ui, model)
+                            else -> Hosts(ui, model, closed)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A place behind the three dots. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Other(place: Place, ui: UiState, model: AppModel, onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    Scaffold(
+        topBar = { PageBar(stringResource(place.title), onBack) },
         floatingActionButton = {
-            when (section) {
-                Section.Hosts -> AddButton { model.show(Page.EditHost(null)) }
-                Section.Keys -> AddKeyMenu(model)
-                Section.Snippets -> AddButton { model.show(Page.EditSnippet(null)) }
-                Section.Forwards -> AddButton { model.show(Page.EditForward(null)) }
-                Section.Settings -> Unit
+            when (place) {
+                Place.Keys -> AddKeyMenu(model)
+                Place.Forwards -> if (ui.library.forwards.isNotEmpty()) AddButton { model.show(Page.EditForward(null)) }
+                else -> Unit
             }
         },
+        contentWindowInsets = WindowInsets.safeDrawing,
     ) { insets ->
-        Column(Modifier.padding(insets)) {
+        Column(Modifier.padding(insets).consumeWindowInsets(insets)) {
             Status(ui)
-            when (section) {
-                Section.Hosts -> Hosts(ui, model)
-                Section.Keys -> Keys(ui, model)
-                Section.Snippets -> Snippets(ui, model)
-                Section.Forwards -> Forwards(ui, model)
-                Section.Settings -> SettingsList(ui, model)
+            when (place) {
+                Place.Keys -> Keys(ui, model)
+                Place.Forwards -> Forwards(ui, model)
+                else -> SettingsList(ui, model)
             }
         }
     }
 }
 
 @Composable
-private fun AddButton(onClick: () -> Unit) =
-    FloatingActionButton(onClick) { Icon(Icons.Filled.Add, stringResource(R.string.add)) }
+private fun AddButton(onClick: () -> Unit) = FloatingActionButton(
+    onClick, containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+) { Icon(Icons.Filled.Add, stringResource(R.string.add)) }
 
 @Composable
 private fun AddKeyMenu(model: AppModel) {
     var open by remember { mutableStateOf(false) }
-    AddButton { open = true }
-    DropdownMenu(open, { open = false }) {
-        listOf(
-            R.string.generate_key to Page.GenerateKey,
-            R.string.import_key to Page.ImportKey,
-            R.string.new_identity to Page.EditIdentity(null),
-        ).forEach { (name, page) ->
-            DropdownMenuItem({ Text(stringResource(name)) }, {
-                open = false
-                model.show(page)
-            })
-        }
+    Box {
+        AddButton { open = true }
+        EntryMenu(
+            listOf(
+                MenuEntry(R.string.generate_key, R.drawable.ic_key) { model.show(Page.GenerateKey) },
+                MenuEntry(R.string.import_key, R.drawable.ic_file) { model.show(Page.ImportKey) },
+                MenuEntry(R.string.new_identity, R.drawable.ic_identity) { model.show(Page.EditIdentity(null)) },
+            ),
+            open,
+        ) { open = false }
     }
 }
 
@@ -189,12 +313,19 @@ private fun HostKeyDialog(question: Question.HostKey) {
     }
     AlertDialog(
         onDismissRequest = { answer(HostKeyDecision.REJECT) },
+        icon = { Glyph(if (previous == null) R.drawable.ic_shield else R.drawable.ic_warning) },
+        iconContentColor = MaterialTheme.colorScheme.run { if (previous == null) primary else error },
         title = { Text(stringResource(if (previous == null) R.string.new_host_title else R.string.changed_host_title)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(if (previous == null) R.string.new_host_text else R.string.changed_host_text))
                 Text("${prompt.hostname}:${prompt.port} (${prompt.keyType})")
-                Text(prompt.fingerprint, fontFamily = FontFamily.Monospace)
+                Text(
+                    prompt.fingerprint,
+                    Modifier.background(MaterialTheme.colorScheme.surfaceContainerLowest, MaterialTheme.shapes.small)
+                        .fillMaxWidth().padding(Space.gap),
+                    fontFamily = FontFamily.Monospace,
+                )
                 previous?.let { Text(stringResource(R.string.previous_fingerprint, it)) }
             }
         },

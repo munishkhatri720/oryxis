@@ -19,6 +19,9 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -50,7 +53,12 @@ class DesktopView(context: Context) : View(context) {
     private var deskWidth = 0
     private var deskHeight = 0
 
+    /** The server gives the desktop another size when it is asked to. */
+    var isResizable by mutableStateOf(false)
+        private set
+
     fun show(changes: DesktopChanges) {
+        isResizable = changes.resizable
         val (width, height) = changes.width.toInt() to changes.height.toInt()
         if (width != deskWidth || height != deskHeight) {
             tiles.clear()

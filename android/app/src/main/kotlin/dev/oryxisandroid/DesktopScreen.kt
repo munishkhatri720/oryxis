@@ -11,22 +11,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.oryxis_mobile.DesktopKind
+import uniffi.oryxis_mobile.DesktopSession
 import uniffi.oryxis_mobile.TerminalKey
 
 @Composable
@@ -92,50 +94,52 @@ fun DesktopScreen(desktop: Desktop, model: AppModel) {
     // Nothing stays pressed on a desktop nobody is looking at.
     DisposableEffect(session) { onDispose { session?.releaseAll() } }
 
-    val room = if (full) Modifier.imePadding() else Modifier.safeDrawingPadding()
-    Column(Modifier.fillMaxSize().background(Color.Black).then(room)) {
-        if (!full) TopRow(desktop, view, model, if (sideways) ({ controls = false }) else null)
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView({ view }, Modifier.fillMaxSize().clipToBounds())
-            if (full) {
-                IconButton(
-                    { controls = true },
-                    Modifier.align(Alignment.TopEnd).padding(12.dp).background(Color.Black.copy(alpha = 0.5f), CircleShape),
-                ) { Icon(Icons.Filled.MoreVert, stringResource(R.string.desktop_controls), tint = Color.White) }
-            }
-        }
-        when (val now = status) {
-            Tab.Status.Connecting -> Wait(stringResource(R.string.connecting, desktop.host.hostname)) {
-                TextButton({ model.close(desktop) }) { Text(stringResource(R.string.cancel)) }
-            }
-            is Tab.Status.Ended -> Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                if (now.error != null) {
-                    Text(now.error, color = MaterialTheme.colorScheme.error)
-                } else {
-                    Text(stringResource(R.string.session_ended), color = MaterialTheme.colorScheme.onSurface)
+    // As around a shell: dark in every theme.
+    AppTheme(isDark = true) {
+        Surface(Modifier.fillMaxSize(), color = Color.Black, contentColor = MaterialTheme.colorScheme.onSurface) {
+            Column(if (full) Modifier.imePadding() else Modifier.safeDrawingPadding()) {
+                if (!full) Bar(desktop, view, model, if (sideways) ({ controls = false }) else null)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    AndroidView({ view }, Modifier.fillMaxSize().clipToBounds())
+                    if (full) {
+                        IconButton(
+                            { controls = true },
+                            Modifier.align(Alignment.TopEnd).padding(Space.gap).background(Color.Black.copy(alpha = 0.5f), CircleShape),
+                        ) { Icon(Icons.Filled.MoreVert, stringResource(R.string.desktop_controls)) }
+                    }
                 }
-                Row {
-                    TextButton({ model.openDesktop(desktop.host) }) { Text(stringResource(R.string.reconnect)) }
-                    TextButton({ model.close(desktop) }) { Text(stringResource(R.string.close)) }
+                when (val now = status) {
+                    Tab.Status.Connecting -> Wait(stringResource(R.string.connecting, desktop.host.hostname)) {
+                        TextButton({ model.close(desktop) }) { Text(stringResource(R.string.cancel)) }
+                    }
+                    is Tab.Status.Ended -> Panel {
+                        if (now.error != null) {
+                            Text(now.error, color = MaterialTheme.colorScheme.error)
+                        } else {
+                            Text(stringResource(R.string.session_ended), style = MaterialTheme.typography.titleMedium)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
+                            Button({ model.openDesktop(desktop.host) }) { Text(stringResource(R.string.reconnect)) }
+                            TextButton({ model.close(desktop) }) { Text(stringResource(R.string.close)) }
+                        }
+                    }
+                    Tab.Status.Open -> when {
+                        lost -> Wait(stringResource(R.string.desktop_reconnecting)) {}
+                        !full && !desktop.viewOnly -> DesktopKeys(desktop, view)
+                    }
                 }
-            }
-            Tab.Status.Open -> when {
-                lost -> Wait(stringResource(R.string.desktop_reconnecting)) {}
-                !full && !desktop.viewOnly -> DesktopKeys(desktop, view)
             }
         }
     }
 }
 
 @Composable
-private fun Wait(text: String, action: @Composable () -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(12.dp),
-    Arrangement.spacedBy(12.dp),
-    Alignment.CenterVertically,
-) {
-    CircularProgressIndicator()
-    Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface)
-    action()
+private fun Wait(text: String, action: @Composable () -> Unit) = Panel {
+    Row(Modifier.heightIn(min = 48.dp), Arrangement.spacedBy(Space.page), Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
+        Text(text, Modifier.weight(1f))
+        action()
+    }
 }
 
 @Composable
@@ -153,66 +157,61 @@ private fun HideSystemBars(hide: Boolean) {
 
 /** [onFull] goes back to the whole screen, where there is that. */
 @Composable
-private fun TopRow(desktop: Desktop, view: DesktopView, model: AppModel, onFull: (() -> Unit)?) =
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        var menu by remember { mutableStateOf(false) }
+private fun Bar(desktop: Desktop, view: DesktopView, model: AppModel, onFull: (() -> Unit)?) =
+    Row(Modifier.heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
         var gestures by remember { mutableStateOf(false) }
         val status by desktop.status.collectAsStateWithLifecycle()
         IconButton({ model.show(null as Page?) }) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back), tint = Color.White)
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.back))
         }
+        HostIcon(desktop.host, 32.dp)
         Text(
-            desktop.host.label,
-            Modifier.weight(1f),
-            Color.White,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            desktop.host.label, Modifier.weight(1f).padding(start = Space.gap), maxLines = 1, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleMedium,
         )
         if (onFull != null) TextButton(onFull) { Text(stringResource(R.string.desktop_full_screen)) }
-        if (status == Tab.Status.Open) {
-            Box {
-                IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, stringResource(R.string.more), tint = Color.White) }
-                DropdownMenu(menu, { menu = false }) {
-                    DesktopMenu(desktop, view, model, { gestures = true }) { menu = false }
+        val touchpad by desktop.touchpad.collectAsStateWithLifecycle()
+        val session by desktop.session.collectAsStateWithLifecycle()
+        MoreMenu(
+            buildList {
+                session.takeIf { status == Tab.Status.Open }?.let { open ->
+                    if (!desktop.viewOnly) addAll(inputEntries(desktop, open, touchpad, view, model) { gestures = true })
+                    add(MenuEntry(R.string.desktop_show_all, R.drawable.ic_scan, act = view::showAll))
                 }
-            }
-        }
-        IconButton({ model.close(desktop) }) {
-            Icon(Icons.Filled.Close, stringResource(R.string.disconnect), tint = Color.White)
-        }
+                add(MenuEntry(R.string.disconnect, R.drawable.ic_close) { model.close(desktop) })
+            },
+        )
         if (gestures) GesturesDialog(desktop) { gestures = false }
     }
 
-@Composable
-private fun DesktopMenu(desktop: Desktop, view: DesktopView, model: AppModel, onGestures: () -> Unit, onDone: () -> Unit) {
-    val touchpad by desktop.touchpad.collectAsStateWithLifecycle()
-    val session = desktop.session.value ?: return
-    val resizable = remember { session.changes(false).resizable }
-    val entry = @Composable { name: Int, act: () -> Unit ->
-        DropdownMenuItem({ Text(stringResource(name)) }, {
-            onDone()
-            act()
-        })
+private fun inputEntries(
+    desktop: Desktop,
+    session: DesktopSession,
+    touchpad: Boolean,
+    view: DesktopView,
+    model: AppModel,
+    onGestures: () -> Unit,
+) = buildList {
+    val mode = if (touchpad) R.string.desktop_use_touch else R.string.desktop_use_touchpad
+    add(MenuEntry(mode, R.drawable.ic_pointer) { desktop.touchpad.value = !touchpad })
+    add(MenuEntry(R.string.desktop_gestures, R.drawable.ic_select, act = onGestures))
+    add(
+        MenuEntry(R.string.key_ctrl_alt_del, R.drawable.ic_keyboard) {
+            desktop.key(TerminalKey.Delete, noDesktopModifiers.copy(ctrl = true, alt = true))
+        },
+    )
+    add(MenuEntry(R.string.desktop_type_clipboard, R.drawable.ic_text) { model.clipboard()?.let { desktop.text(it) } })
+    if (desktop.host.desktop?.clipboard == true) {
+        add(MenuEntry(R.string.desktop_send_clipboard, R.drawable.ic_paste) { model.clipboard()?.let(session::offerText) })
     }
-    if (!desktop.viewOnly) {
-        entry(if (touchpad) R.string.desktop_use_touch else R.string.desktop_use_touchpad) {
-            desktop.touchpad.value = !touchpad
-        }
-        entry(R.string.key_ctrl_alt_del) { desktop.key(TerminalKey.Delete, noDesktopModifiers.copy(ctrl = true, alt = true)) }
-        entry(R.string.desktop_type_clipboard) { model.clipboard()?.let(desktop::text) }
-        if (desktop.host.desktop?.clipboard == true) {
-            entry(R.string.desktop_send_clipboard) { model.clipboard()?.let(session::offerText) }
-        }
-        if (resizable) {
-            entry(R.string.desktop_fit) {
+    if (view.isResizable) {
+        add(
+            MenuEntry(R.string.desktop_fit, R.drawable.ic_desktop) {
                 val size = DesktopSize.of(desktop.host.desktop?.kind ?: DesktopKind.VNC, view.width, view.height)
                 session.resize(size.width, size.height, size.scale)
-            }
-        }
+            },
+        )
     }
-    entry(R.string.desktop_show_all, view::showAll)
-    if (!desktop.viewOnly) entry(R.string.desktop_gestures, onGestures)
 }
 
 @Composable
@@ -231,10 +230,12 @@ private fun GesturesDialog(desktop: Desktop, onClose: () -> Unit) {
 private fun DesktopKeys(desktop: Desktop, view: DesktopView) {
     val held by desktop.held.collectAsStateWithLifecycle()
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp),
-        Arrangement.spacedBy(4.dp),
+        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+        Arrangement.spacedBy(5.dp),
+        Alignment.CenterVertically,
     ) {
-        Cap(stringResource(R.string.keyboard)) { view.showKeyboard() }
+        Cap(stringResource(R.string.keyboard), icon = R.drawable.ic_keyboard) { view.showKeyboard() }
         Cap(stringResource(R.string.key_esc)) { desktop.key(TerminalKey.Escape) }
         Cap(stringResource(R.string.key_tab)) { desktop.key(TerminalKey.Tab) }
         Cap(stringResource(R.string.key_ctrl), held.ctrl) { desktop.held.value = held.copy(ctrl = !held.ctrl) }
@@ -258,6 +259,8 @@ private fun DesktopKeys(desktop: Desktop, view: DesktopView) {
 @Composable
 fun UnencryptedDialog(question: Question.Unencrypted) = AlertDialog(
     onDismissRequest = { question.answer.complete(false) },
+    icon = { Glyph(R.drawable.ic_warning) },
+    iconContentColor = MaterialTheme.colorScheme.tertiary,
     title = { Text(stringResource(R.string.unencrypted_title)) },
     text = { Text(stringResource(R.string.unencrypted_text, question.host.label)) },
     confirmButton = {

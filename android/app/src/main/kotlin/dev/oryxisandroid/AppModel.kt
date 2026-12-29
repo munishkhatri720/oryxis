@@ -66,12 +66,13 @@ enum class Phase { Loading, Create, Locked, Open }
 
 /** A form or list opened over the main sections. */
 sealed interface Page {
-    data class EditHost(val host: Host?) : Page
+    /** [copyOf]: a new host that starts as another one is. */
+    data class EditHost(val host: Host?, val copyOf: Host? = null) : Page
     data class EditIdentity(val identity: Identity?) : Page
     data class EditSnippet(val snippet: Snippet?) : Page
     data class EditForward(val rule: Forward?) : Page
     data class Files(val browser: Browser) : Page
-    data class EditDesktop(val host: Host?) : Page
+    data class EditDesktop(val host: Host?, val copyOf: Host? = null) : Page
     data class Desktop(val desktop: dev.oryxisandroid.Desktop) : Page
     data object GenerateKey : Page
     data object ImportKey : Page
