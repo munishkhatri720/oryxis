@@ -21,6 +21,7 @@ mod errors;
 mod exec;
 mod forwarding;
 mod handler;
+mod held_agent;
 mod kbi;
 mod monitor_conn;
 mod net_quality;
@@ -178,6 +179,8 @@ pub struct SshEngine {
     /// level `auth-agent-req@openssh.com` request *and* to
     /// `ClientHandler` so we only accept forward channels we asked for.
     agent_forwarding: bool,
+    /// What a forwarded agent holds, instead of the machine's own agent.
+    agent_key: Option<Arc<russh::keys::PrivateKey>>,
     /// Resolved local X11 endpoint, set when the host opted into X11
     /// forwarding AND a local display was found. Resolved ONCE at
     /// builder time so the fake cookie announced in `x11-req` is the

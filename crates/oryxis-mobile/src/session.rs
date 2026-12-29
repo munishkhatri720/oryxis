@@ -7,7 +7,7 @@ use oryxis_vault::{VaultError, VaultStore};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::dial::DialPlan;
+use crate::dial::{DialPlan, Startup};
 use crate::terminal::{clamp_size, KeyModifiers, Requests, ScreenFrame, Terminal, TerminalKey};
 use crate::{prompts, ConnectPrompts, MobileError};
 
@@ -203,7 +203,7 @@ fn note_system(vault: &VaultStore, (id, hostname): &(Uuid, String), os: &str) ->
 }
 
 pub(crate) async fn open(
-    plan: DialPlan,
+    mut plan: DialPlan,
     vault: Arc<Mutex<VaultStore>>,
     cols: u16,
     rows: u16,
@@ -212,6 +212,8 @@ pub(crate) async fn open(
 ) -> Result<Arc<TerminalSession>, MobileError> {
     let (cols, rows) = clamp_size(cols, rows);
     let (host, unknown) = ((plan.conn.id, plan.conn.hostname.clone()), plan.conn.detected_os.is_none());
+    plan.forward_agent();
+    let startup = plan.startup.take();
     let (session, mut output) = dial(plan, Arc::clone(&vault), cols, rows, prompts).await?;
     let session = Arc::new(session);
     if unknown {
@@ -235,6 +237,16 @@ pub(crate) async fn open(
         listener,
     });
     let server = session.write_sender();
+    match startup {
+        // As keys: the server keeps them until the shell reads.
+        Some(Startup::Command(command)) => {
+            let _ = session.write(format!("{command}\n").as_bytes());
+        }
+        Some(Startup::LeftOut(why)) => {
+            screen.terminal().feed(format!("\x1b[2m{why}\x1b[0m\r\n").as_bytes());
+        }
+        None => {}
+    }
     let shown = Arc::clone(&screen);
     tokio::spawn(async move {
         loop {

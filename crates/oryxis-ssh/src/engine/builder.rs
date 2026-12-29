@@ -26,6 +26,7 @@ impl SshEngine {
             auth_timeout: std::time::Duration::from_secs(120),
             session_timeout: std::time::Duration::from_secs(10),
             agent_forwarding: false,
+            agent_key: None,
             x11: None,
             env_vars: Vec::new(),
             encoding: None,
@@ -282,6 +283,22 @@ impl SshEngine {
         self
     }
 
+    /// Forward an agent that holds only this key, on a device without an
+    /// agent of its own. A key that only signs on its token changes
+    /// nothing: no request is sent for it.
+    pub fn with_agent_key(mut self, private_pem: &str) -> Self {
+        use russh::keys::ssh_key::Algorithm;
+        match russh::keys::decode_secret_key(private_pem, None) {
+            Ok(key) if !matches!(key.algorithm(), Algorithm::SkEd25519 | Algorithm::SkEcdsaSha2NistP256) => {
+                self.agent_forwarding = true;
+                self.agent_key = Some(Arc::new(key));
+            }
+            Ok(_) => tracing::info!("a security key cannot be forwarded"),
+            Err(e) => tracing::warn!("the key to forward could not be read: {e}"),
+        }
+        self
+    }
+
     /// Override the TCP/SSH-handshake timeout (default 15s).
     pub fn with_connect_timeout(mut self, t: std::time::Duration) -> Self {
         self.connect_timeout = t;
@@ -489,6 +506,7 @@ impl SshEngine {
             host_key_check: self.host_key_check.clone(),
             host_key_ask_tx: self.host_key_ask_tx.clone(),
             agent_forwarding: self.agent_forwarding,
+            agent_key: self.agent_key.clone(),
             x11: self.x11.clone(),
             // Held by the handler: dropping it (i.e. tearing the session
             // down) cancels every X11 bridge still pumping, so a closed
