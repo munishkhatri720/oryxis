@@ -21,6 +21,8 @@ const HANDOVER: Duration = Duration::from_secs(20);
 const FIRST_ANSWER: Duration = Duration::from_secs(12);
 /// The most of a server's own words that is shown.
 const MAX_REASON: usize = 300;
+/// Its own words. What follows them reads as if it were not installed.
+const NO_LOCALE: &str = "needs a UTF-8 native locale";
 const UNREADABLE: &str = "The answer of mosh-server could not be read";
 
 /// Prefer IPv4, as Mosh itself does. A session stays with the address it
@@ -88,10 +90,13 @@ async fn start_server(ssh: &SshSession, options: &MoshOptions) -> Result<Handove
         ..Default::default()
     };
     let mut said = output_of(ssh, &command).await?;
-    if said.contains("needs a UTF-8 native locale") {
+    if said.contains(NO_LOCALE) {
         // A small Debian has this one alone.
         command.locale = "C.UTF-8".into();
         said = output_of(ssh, &command).await?;
+        if said.contains(NO_LOCALE) {
+            return Err(MobileError::Connection("mosh-server needs a UTF-8 locale, and this host has none".into()));
+        }
     }
     oryxis_mosh::parse(&said).map_err(|e| {
         MobileError::Connection(match e {

@@ -478,7 +478,7 @@ class AppTest {
         choose("Protocol", "Mosh: stays through network changes")
         picture("16-mosh")
         app.onNodeWithText("Advanced").performScrollTo().performClick()
-        type("UDP ports", "60020:60060")
+        type("UDP ports, like 60000:60010 (optional)", "60020:60060")
         picture("16-advanced")
         tap("Save")
         waitFor("the change") { model.ui.value.page == null && !model.ui.value.busy }
@@ -547,6 +547,8 @@ class AppTest {
             app.onNodeWithText("Accept any certificate").performScrollTo().performClick()
             app.onNode(hasText("Port") and hasText("992")).assertExists()
             picture("17-tls")
+            app.runOnUiThread { model.settings.setAppearance(Appearance.Light) }
+            picture("17-light")
             app.onNodeWithText("Encrypt with TLS", substring = true).performScrollTo().performClick()
             app.onNode(hasText("Port") and hasSetTextAction()).performScrollTo()
                 .performTextReplacement(listener.localPort.toString())

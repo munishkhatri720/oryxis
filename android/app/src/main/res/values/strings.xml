@@ -397,7 +397,7 @@
         <item quantity="other">Nothing from the host for %1$d seconds. The shell goes on when the network is back.</item>
     </plurals>
     <string name="telnet_open">Telnet is not encrypted. Everyone on the way to the host can read what you type and see, and your password. Use SSH if the device has it.</string>
-    <string name="telnet_tls">Encrypt with TLS (the device must support it)</string>
+    <string name="telnet_tls">Encrypt with TLS</string>
     <string name="any_certificate">Accept any certificate</string>
     <string name="any_certificate_text">For a device with a certificate it made itself. Somebody in between could pose as the device, and would get your password. This setting stays on this phone.</string>
     <string name="ask_password_telnet">User name and password are typed for you when the device asks. Leave them empty to type them yourself.</string>
