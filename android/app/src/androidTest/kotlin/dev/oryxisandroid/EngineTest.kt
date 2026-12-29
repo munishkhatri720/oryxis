@@ -13,6 +13,9 @@ import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.MobileException
 import uniffi.oryxis_mobile.MobileVault
+import uniffi.oryxis_mobile.SyncListener
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** The engine loads on a device and keeps a vault there. */
 @RunWith(AndroidJUnit4::class)
@@ -38,6 +41,29 @@ class EngineTest {
                 val host = vault.hosts().single()
                 assertEquals("box", host.label)
                 assertTrue(host.hasPassword)
+            }
+        } finally {
+            dir.listFiles { f -> f.name.startsWith(file.name) }?.forEach { it.delete() }
+        }
+    }
+
+    /** JNA finds both ends of a callback by name, which a minified build
+     *  must have kept. */
+    @Test
+    fun theEngineCallsTheApp() {
+        val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val file = dir.resolve("test-${System.nanoTime()}.db")
+        val called = CountDownLatch(1)
+        try {
+            MobileVault.open(file.path).use { vault ->
+                vault.create("correct horse")
+                runBlocking {
+                    vault.startSync(object : SyncListener {
+                        override fun changed(vault: Boolean) = called.countDown()
+                    })
+                }
+                assertTrue(called.await(30, TimeUnit.SECONDS))
+                vault.lock()
             }
         } finally {
             dir.listFiles { f -> f.name.startsWith(file.name) }?.forEach { it.delete() }

@@ -12,6 +12,16 @@ val abis = providers.gradleProperty("oryxis.abis").getOrElse("arm64-v8a,x86_64")
 val workspace: File = rootDir.parentFile
 val ndk = "28.2.13676358"
 
+// The device tests run on the debug build. `-Poryxis.testBuildType=release`
+// runs them on the minified one, the only proof that its keep rules hold.
+val testedBuild = providers.gradleProperty("oryxis.testBuildType").getOrElse("debug")
+
+// What signs a release comes from the environment or `~/.gradle/gradle.properties`,
+// never from here. Without it the release is built unsigned.
+fun secret(name: String): String? =
+    providers.environmentVariable(name).orElse(providers.gradleProperty(name)).orNull?.takeIf { it.isNotEmpty() }
+val keystore = secret("ORYXIS_KEYSTORE")
+
 android {
     namespace = "dev.oryxisandroid"
     compileSdk = 36
@@ -27,10 +37,33 @@ android {
         ndk { abiFilters += abis }
     }
 
+    testBuildType = testedBuild
+
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                fun needed(name: String) = secret(name) ?: error("ORYXIS_KEYSTORE is set, so $name must be too")
+                storeFile = file(keystore)
+                storePassword = needed("ORYXIS_KEYSTORE_PASSWORD")
+                keyAlias = needed("ORYXIS_KEY_ALIAS")
+                // keytool gives the key the keystore's password unless told otherwise.
+                keyPassword = secret("ORYXIS_KEY_PASSWORD") ?: storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
+            if (testedBuild == "release") {
+                // A device installs nothing unsigned.
+                signingConfig = signingConfigs.getByName("debug")
+                proguardFile("proguard-tested.pro")
+                testProguardFile("proguard-androidTest.pro")
+            }
         }
     }
 

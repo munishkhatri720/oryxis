@@ -1,0 +1,156 @@
+name: Release the Android app
+
+# A tag `android-v0.4.1` builds, signs and publishes the app with that
+# versionName as a GitHub release. Run by hand, it leaves the signed APK as
+# an artifact of the run instead. android/README.md says which secrets it
+# needs and how to make the key.
+#
+# Three jobs, so that each holds one kind of power: the build, which runs the
+# code of every dependency, sees no secret; the signing runs nothing but the
+# SDK's own tool; and only the publishing may write to the repository.
+
+on:
+  push:
+    tags:
+      - 'android-v*'
+  workflow_dispatch:
+
+concurrency:
+  group: android-release-${{ github.ref }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  NDK: 28.2.13676358
+
+jobs:
+  build:
+    name: Build the APK
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      # First, not after a build of half an hour.
+      - name: Check the secrets
+        env:
+          # Whether they are set, not what they are.
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+        run: |
+          set -euo pipefail
+          missing=()
+          [ "$KEYSTORE" = true ] || missing+=(ANDROID_KEYSTORE_BASE64)
+          [ "$PASSWORD" = true ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
+          [ "$ALIAS" = true ] || missing+=(ANDROID_KEY_ALIAS)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Not set in this repository's Actions secrets: ${missing[*]}. See android/README.md, Release."
+            exit 1
+          fi
+      - name: Check the tag against the version
+        id: version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^ *versionName = "\([0-9A-Za-z.-]*\)"$/\1/p' android/app/build.gradle.kts)
+          if [ -z "$version" ]; then
+            echo "::error::No versionName found in android/app/build.gradle.kts"
+            exit 1
+          fi
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "android-v$version" ]; then
+            echo "::error::The app says versionName $version, so its tag is android-v$version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install the NDK and cargo-ndk
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK" > /dev/null
+          cargo install cargo-ndk --version 4.1.2 --locked
+      # Every phone is arm64; x86_64 is the emulator's.
+      - name: Build
+        working-directory: android
+        run: ./gradlew -Poryxis.abis=arm64-v8a assembleRelease
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Sign the APK
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: unsigned
+          path: unsigned
+      - name: Sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          # keytool gives the key the keystore's password unless told otherwise.
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not base64"
+            exit 1
+          fi
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
+          apk="oryxis-mobile-$VERSION-arm64-v8a.apk"
+          mkdir signed
+          # The passwords are named, not given: a command line is readable
+          # by every process.
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.keystore" --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
+            --v4-signing-enabled false --out "signed/$apk" unsigned/app-release-unsigned.apk
+          "$tools/zipalign" -c -P 16 4 "signed/$apk"
+          # The certificate's fingerprint, to compare with the keystore's.
+          "$tools/apksigner" verify --print-certs "signed/$apk"
+          cd signed
+          sha256sum "$apk" | tee "$apk.sha256"
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.keystore"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: oryxis-mobile-release
+          path: signed/
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    if: startsWith(github.ref, 'refs/tags/android-v')
+    runs-on: ubuntu-latest
+    needs: [build, sign]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: oryxis-mobile-release
+          path: signed
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: Oryxis Mobile ${{ needs.build.outputs.version }} (unofficial)
+          body: |
+            An unofficial Android client for Oryxis vaults, not a release of the Oryxis project.
+            For phones with Android 10 or newer (arm64). `android/README.md` says how to install it.
+          # "Latest" is the desktop app's: its updater and the website ask for it.
+          make_latest: false
+          fail_on_unmatched_files: true
+          files: signed/*

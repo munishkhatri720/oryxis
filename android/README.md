@@ -13,6 +13,30 @@ local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
 copying between hosts; local, remote and SOCKS port forwards.
 
+## Install
+
+Needs Android 10 or newer on an arm64 phone. From a release of this repository
+whose name starts with *Oryxis Mobile*, take the `.apk` and the `.sha256` next
+to it, and check one against the other with `sha256sum -c *.sha256`. Open the
+APK on the phone; Android asks once whether the browser or file manager may
+install apps.
+
+Android updates an app only with one signed by the same key. A debug build, or
+an app that somebody else built, does not update to a release: the phone says
+that the app was not installed, or that it conflicts with another package. To
+change over:
+
+1. In the app, *Back up now* and keep the recovery sheet, or export an
+   encrypted `.oryxis` file and store it outside the app. Without either, the
+   next step deletes the only copy of the vault.
+2. Uninstall the app.
+3. Install the release.
+4. Restore the backup on the first screen, or create a vault and import the
+   file.
+
+App settings, the fingerprint unlock and paired devices have to be set up
+again.
+
 ## Backup and sync
 
 The backup is the desktop's own cloud sync format, encrypted with a passphrase
@@ -69,12 +93,65 @@ cd android && ./gradlew assembleDebug
 The APK lands in `app/build/outputs/apk/debug/`. Add
 `-Poryxis.abis=arm64-v8a` to build for phones only.
 
+## Release
+
+A release is signed with a key of your own. Make it once, on your computer and
+outside the repository. `keytool` comes with the JDK and asks for a password:
+
+```bash
+keytool -genkeypair -keystore ~/oryxis-mobile.jks -alias oryxis \
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Oryxis Mobile (unofficial)"
+```
+
+**Keep a copy of the file and its password in a safe place.** Without them, no
+later release can update the app on anybody's phone.
+
+The workflow `android-release.yml` reads them from the repository's Actions
+secrets (*Settings > Secrets and variables > Actions*, or `gh`, which asks for
+each value it is not given):
+
+```bash
+base64 < ~/oryxis-mobile.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R <owner>/<repository>
+gh secret set ANDROID_KEYSTORE_PASSWORD -R <owner>/<repository>
+gh secret set ANDROID_KEY_ALIAS -R <owner>/<repository>     # oryxis
+gh secret set ANDROID_KEY_PASSWORD -R <owner>/<repository>  # only if the key has a password of its own
+```
+
+`-R` matters in a fork: without it `gh` may pick the repository it was forked
+from. To try the key, run *Release the Android app* by hand under *Actions*. It
+leaves the signed APK as an artifact and publishes nothing.
+
+To cut a release, raise `versionCode` and `versionName` in
+`app/build.gradle.kts`, commit and push, then tag that commit with
+`android-v` and the versionName:
+
+```bash
+git tag android-v0.4.1
+git push origin android-v0.4.1
+```
+
+The workflow refuses a tag that does not match, and puts the APK and its
+SHA-256 on a GitHub release. Its log shows the fingerprint of the certificate,
+which is the one that `keytool -list -v -keystore ~/oryxis-mobile.jks` prints.
+
+To sign on your computer instead, name the key in the environment, or in
+`~/.gradle/gradle.properties`. Without it the release comes out unsigned:
+
+```bash
+export ORYXIS_KEYSTORE=~/oryxis-mobile.jks ORYXIS_KEY_ALIAS=oryxis
+read -rs ORYXIS_KEYSTORE_PASSWORD && export ORYXIS_KEYSTORE_PASSWORD
+./gradlew -Poryxis.abis=arm64-v8a assembleRelease
+```
+
+A key with a password of its own needs `ORYXIS_KEY_PASSWORD` too.
+
 ## Test
 
 ```bash
 cargo test -p oryxis-mobile            # the engine, against a real sshd
 ./gradlew testDebugUnitTest            # the app, on this computer, against a real sshd
 ./gradlew connectedDebugAndroidTest    # the engine, on a device or emulator
+./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest  # the same, minified as a release
 ```
 
 The local tests need `sshd` (`apt install openssh-server`) and leave pictures
