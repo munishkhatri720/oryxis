@@ -20,7 +20,8 @@ pub enum MobileError {
     WrongKeyPassphrase,
     #[error("The passphrase does not open this backup")]
     WrongPassphrase,
-    #[error("GitHub cannot be reached. Check your internet connection. ({0})")]
+    /// A cloud service is out of reach; the text names it.
+    #[error("{0}")]
     Offline(String),
     #[error("{0} is there already")]
     FileExists(String),

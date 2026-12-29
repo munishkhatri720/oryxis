@@ -14,7 +14,9 @@ mod files;
 mod forwards;
 mod library;
 mod prompts;
+mod service;
 mod session;
+mod sign_in;
 mod sync;
 mod terminal;
 mod vault;
@@ -28,7 +30,9 @@ pub use files::{FileBrowser, FileKind, Progress, RemoteFile};
 pub use forwards::{stays_on_device, Forward, ForwardDirection, ForwardDraft, ForwardListener, RunningForward};
 pub use library::{Identity, IdentityDraft, Key, KeyKind, KnownServer, Snippet, SnippetDraft};
 pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt};
+pub use service::{backup_services, redirect_address, BackupService};
 pub use session::{CommandResult, SessionListener, TerminalSession};
+pub use sign_in::BrowserSignIn;
 pub use sync::{is_pairing_link, PairingOffer, Peer, SyncListener, SyncSettings, SyncStatus};
 pub use terminal::{
     CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,

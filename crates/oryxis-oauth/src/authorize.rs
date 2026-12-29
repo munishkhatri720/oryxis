@@ -100,11 +100,17 @@ impl PendingSignIn {
     /// Wait for the browser's answer (at most [`SIGN_IN_TIMEOUT`]) and
     /// trade its code at the token endpoint.
     pub async fn finish(self, page: &Page) -> Result<Tokens, Error> {
+        self.finish_with(page, &[]).await
+    }
+
+    /// [`Self::finish`] with what a provider wants in the token request
+    /// beyond the standard (Google: the client secret).
+    pub async fn finish_with(self, page: &Page, extra: &[(&str, &str)]) -> Result<Tokens, Error> {
         let code = tokio::time::timeout(SIGN_IN_TIMEOUT, self.loopback.wait_for_code(&self.state, page))
             .await
             .map_err(|_| Error::TimedOut)??;
         drop(self.loopback);
-        token::exchange_code(&self.token_url, &self.client_id, &code, Some(&self.redirect_uri), &self.verifier, &[])
+        token::exchange_code(&self.token_url, &self.client_id, &code, Some(&self.redirect_uri), &self.verifier, extra)
             .await
     }
 }

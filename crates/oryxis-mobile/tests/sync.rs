@@ -9,101 +9,16 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use common::github::{self, GitHub};
+use common::phone::{Phone, GITHUB, PASSPHRASE, PASSWORD};
 use common::{host, Answer, Server};
 use oryxis_mobile::{
     suggest_passphrase, BackupAccount, BackupProblem, HostAuth, HostDraft, HostKeyDecision, KeyKind, MobileError,
-    MobileVault, SyncListener, SyncSettings,
+    SyncSettings,
 };
 use oryxis_sync::discovery::signaling::SignalingClient;
 use oryxis_sync::DeviceIdentity;
-use oryxis_vault::VaultStore;
-use tokio::sync::Notify;
 
-const PASSWORD: &str = "correct horse";
-const PASSPHRASE: &str = "a long passphrase";
 const RELAY_TOKEN: &str = "relay-token-for-a-test";
-
-static GITHUB: LazyLock<Arc<GitHub>> = LazyLock::new(|| {
-    let (github, address) = github::play(0);
-    // SAFETY: every test comes through here before its first other call,
-    // so no thread reads the environment meanwhile.
-    unsafe { std::env::set_var("ORYXIS_TEST_GITHUB", address) };
-    github
-});
-
-struct Phone {
-    vault: Arc<MobileVault>,
-    dir: tempfile::TempDir,
-    told: Arc<Told>,
-}
-
-#[derive(Default)]
-struct Told(Notify);
-
-impl SyncListener for Told {
-    fn changed(&self, _: bool) {
-        self.0.notify_one();
-    }
-}
-
-impl Phone {
-    fn new() -> Self {
-        LazyLock::force(&GITHUB);
-        let dir = tempfile::tempdir().unwrap();
-        let vault = MobileVault::open(dir.path().join("vault.db").display().to_string()).unwrap();
-        Self { vault, dir, told: Arc::default() }
-    }
-
-    fn with_vault() -> Self {
-        let phone = Self::new();
-        phone.vault.create(PASSWORD.into()).unwrap();
-        phone
-    }
-
-    fn store(&self) -> VaultStore {
-        let mut store = VaultStore::open(self.dir.path().join("vault.db")).unwrap();
-        store.unlock(PASSWORD).unwrap();
-        store
-    }
-
-    fn labels(&self) -> Vec<String> {
-        self.vault.hosts().unwrap().into_iter().map(|h| h.label).collect()
-    }
-
-    fn password_of(&self, label: &str) -> Option<String> {
-        let store = self.store();
-        let host = store.list_connections().unwrap().into_iter().find(|c| c.label == label)?;
-        store.get_connection_password(&host.id).unwrap()
-    }
-
-    fn add(&self, label: &str, password: Option<&str>) -> String {
-        let draft = HostDraft { label: label.into(), password: password.map(Into::into), ..host("10.0.0.1", 22) };
-        self.vault.save_host(draft).unwrap()
-    }
-
-    async fn start(&self) {
-        self.vault.start_sync(self.told.clone()).await.unwrap();
-    }
-
-    async fn until(&self, what: &str, done: impl Fn(&Self) -> bool) {
-        let waiting = async {
-            while !done(self) {
-                let _ = tokio::time::timeout(Duration::from_millis(200), self.told.0.notified()).await;
-            }
-        };
-        if tokio::time::timeout(Duration::from_secs(40), waiting).await.is_err() {
-            panic!("{what}: never. {:?} {:?}", self.vault.sync_status(), self.vault.backup_status());
-        }
-    }
-
-    async fn settled(&self) {
-        let status = |p: &Self| p.vault.backup_status().unwrap().unwrap();
-        let before = status(self).last_success;
-        self.vault.sync_soon();
-        self.until("a backup", |p| status(p).last_success > before && !p.vault.sync_status().unwrap().working).await;
-    }
-}
 
 async fn github(repository: &str) -> Arc<BackupAccount> {
     LazyLock::force(&GITHUB);

@@ -2,6 +2,8 @@
 #![allow(dead_code)]
 
 pub mod github;
+pub mod phone;
+pub mod service;
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};

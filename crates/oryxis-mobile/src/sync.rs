@@ -164,6 +164,7 @@ async fn run(
     nudge: Arc<Notify>,
     listener: Arc<dyn SyncListener>,
 ) {
+    let mut held = None;
     loop {
         hold(&state).working = true;
         listener.changed(false);
@@ -173,7 +174,7 @@ async fn run(
         {
             tracing::warn!("sync: the round failed: {e}");
         }
-        let changed = backup::round(&store).await.unwrap_or_else(|e| {
+        let changed = backup::round(&store, &mut held).await.unwrap_or_else(|e| {
             tracing::warn!("backup: the round failed: {e}");
             false
         });
