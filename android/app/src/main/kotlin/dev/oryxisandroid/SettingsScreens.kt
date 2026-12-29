@@ -27,6 +27,19 @@ private const val SOURCE = "https://github.com/munishkhatri720/oryxis"
 fun SettingsList(ui: UiState, model: AppModel) = Column(
     Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
 ) {
+    Entry(R.string.cloud_backup, ui.copies?.let { copies ->
+        problemOf(copies.backup) ?: stringResource(R.string.backed_up, ago(copies.backup?.lastSuccess))
+    }) { model.show(Page.Backup) }
+    Entry(R.string.device_sync, ui.copies?.let { copies ->
+        val peers = copies.sync.peers.map { it.name }
+        when {
+            !copies.settings.enabled -> stringResource(R.string.off)
+            peers.isEmpty() -> stringResource(R.string.no_devices)
+            else -> peers.joinToString()
+        }
+    }) { model.show(Page.Sync) }
+    Entry(R.string.export_file, stringResource(R.string.export_summary)) { model.show(Page.ExportFile) }
+    Entry(R.string.import_file, stringResource(R.string.import_summary)) { model.show(Page.ImportFile) }
     val isOn by model.biometrics.isOn.collectAsStateWithLifecycle()
     val available = remember { model.biometrics.isAvailable() }
     ListItem(
@@ -56,11 +69,7 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
             { if (it == 0) now else resources.getQuantityString(R.plurals.minutes, it, it) },
         ) { if (it != null) model.settings.setLockAfter(it) }
     }
-    ListItem(
-        headlineContent = { Text(stringResource(R.string.known_servers)) },
-        supportingContent = { Text(ui.library.servers.size.toString()) },
-        modifier = Modifier.clickable { model.show(Page.Servers) },
-    )
+    Entry(R.string.known_servers, ui.library.servers.size.toString()) { model.show(Page.Servers) }
     val context = LocalContext.current
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     ListItem(
@@ -68,6 +77,13 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
         supportingContent = { Text(stringResource(R.string.about_text, version, SOURCE)) },
     )
 }
+
+@Composable
+private fun Entry(name: Int, summary: String?, onClick: () -> Unit) = ListItem(
+    headlineContent = { Text(stringResource(name)) },
+    supportingContent = { Text(summary.orEmpty()) },
+    modifier = Modifier.clickable(onClick = onClick),
+)
 
 @Composable
 fun Servers(ui: UiState, model: AppModel, onBack: () -> Unit) = Form(R.string.known_servers, ui, onBack) {

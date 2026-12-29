@@ -3,6 +3,8 @@ package dev.oryxisandroid
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.net.Uri
+import android.net.wifi.WifiManager
 import android.os.PersistableBundle
 import android.os.SystemClock
 import kotlinx.coroutines.CompletableDeferred
@@ -11,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +29,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import uniffi.oryxis_mobile.BackupAccount
+import uniffi.oryxis_mobile.BackupStatus
 import uniffi.oryxis_mobile.ConnectPrompts
 import uniffi.oryxis_mobile.Host
 import uniffi.oryxis_mobile.HostDraft
@@ -39,8 +44,17 @@ import uniffi.oryxis_mobile.KnownServer
 import uniffi.oryxis_mobile.LoginPrompt
 import uniffi.oryxis_mobile.MobileException
 import uniffi.oryxis_mobile.MobileVault
+import uniffi.oryxis_mobile.PairingOffer
+import uniffi.oryxis_mobile.Peer
+import uniffi.oryxis_mobile.RecoverySheet
 import uniffi.oryxis_mobile.Snippet
 import uniffi.oryxis_mobile.SnippetDraft
+import uniffi.oryxis_mobile.SyncListener
+import uniffi.oryxis_mobile.SyncSettings
+import uniffi.oryxis_mobile.SyncStatus
+import uniffi.oryxis_mobile.isPairingLink
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Phase { Loading, Create, Locked, Open }
 
@@ -52,6 +66,15 @@ sealed interface Page {
     data object GenerateKey : Page
     data object ImportKey : Page
     data object Servers : Page
+
+    /** Get the vault back on a new phone: over the first screen. */
+    data object Restore : Page
+    data object Backup : Page
+    data object Recovery : Page
+    data object ExportFile : Page
+    data object ImportFile : Page
+    data object Sync : Page
+    data object Pair : Page
 }
 
 /** A question the engine is waiting on. */
@@ -70,12 +93,28 @@ data class Library(
     val servers: List<KnownServer> = emptyList(),
 )
 
+/** Where the vault is kept besides this phone. */
+data class Copies(
+    /** `null` while no backup is connected. */
+    val backup: BackupStatus?,
+    val sync: SyncStatus,
+    val settings: SyncSettings,
+)
+
 data class UiState(
     val phase: Phase = Phase.Loading,
     val busy: Boolean = false,
     val error: String? = null,
     val library: Library = Library(),
+    /** `null` until it was read. */
+    val copies: Copies? = null,
     val page: Page? = null,
+    /** The GitHub account a backup is being set up with. */
+    val account: BackupAccount? = null,
+    /** The code this phone shows for another device to pair with. */
+    val offer: PairingOffer? = null,
+    /** A pairing link that was opened or scanned, not yet agreed to. */
+    val link: String? = null,
     val question: Question? = null,
     val tabs: List<Tab> = emptyList(),
     /** The tab in front, or `null` for the main sections. */
@@ -83,7 +122,7 @@ data class UiState(
 )
 
 /** Lives as long as the process. Called on the main thread. */
-class AppModel(private val app: Application) : ConnectPrompts {
+class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val state = MutableStateFlow(UiState())
     val ui: StateFlow<UiState> = state.asStateFlow()
@@ -114,7 +153,8 @@ class AppModel(private val app: Application) : ConnectPrompts {
 
     fun create(password: String) = work {
         vault.create(password)
-        opened()
+        // The phone is the only copy until there is a backup.
+        opened(Page.Backup)
     }
 
     /** [saved]: the password is what the biometric unlock keeps. */
@@ -138,7 +178,13 @@ class AppModel(private val app: Application) : ConnectPrompts {
         if (state.value.phase != Phase.Open) return
         scanAtOnce = !byHand
         vault.lock()
-        state.update { it.copy(phase = Phase.Locked, library = Library(), page = null, error = null) }
+        hearNetwork(false)
+        state.update {
+            it.copy(
+                phase = Phase.Locked, library = Library(), copies = null, page = null, account = null, offer = null,
+                error = null,
+            )
+        }
     }
 
     private var leftAt: Long? = null
@@ -172,7 +218,10 @@ class AppModel(private val app: Application) : ConnectPrompts {
 
     // What it holds.
 
-    fun show(page: Page?) = state.update { it.copy(page = page, error = null) }
+    fun show(page: Page?) {
+        if (state.value.offer != null) vault.cancelPairing()
+        state.update { it.copy(page = page, account = null, offer = null, error = null) }
+    }
 
     fun save(draft: HostDraft) = edit { vault.saveHost(draft) }
 
@@ -195,18 +244,22 @@ class AppModel(private val app: Application) : ConnectPrompts {
     fun forget(server: KnownServer) = work {
         vault.forgetServer(server.id)
         refresh()
+        vault.syncSoon()
     }
 
     /** Change the vault, then leave the form that asked for it. */
     private fun edit(change: () -> Unit) = work {
         change()
         refresh()
+        vault.syncSoon()
         state.update { it.copy(page = null) }
     }
 
-    private fun opened() {
+    private suspend fun opened(page: Page? = null) {
         refresh()
-        state.update { it.copy(phase = Phase.Open) }
+        state.update { it.copy(phase = Phase.Open, page = page, account = null) }
+        vault.startSync(this)
+        refreshCopies()
     }
 
     private fun refresh() {
@@ -215,6 +268,148 @@ class AppModel(private val app: Application) : ConnectPrompts {
         )
         state.update { it.copy(library = library) }
     }
+
+    // Backup and sync.
+
+    private val vaultChanged = AtomicBoolean()
+    private val told = Channel<Unit>(Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            for (news in told) {
+                if (state.value.phase != Phase.Open) continue
+                try {
+                    withContext(Dispatchers.IO) {
+                        if (vaultChanged.getAndSet(false)) refresh()
+                        val before = state.value.copies?.sync?.peers.orEmpty().size
+                        refreshCopies()
+                        // The device the code was shown for is here.
+                        if (state.value.offer != null && state.value.copies?.sync?.peers.orEmpty().size > before) {
+                            state.update { it.copy(page = Page.Sync, offer = null) }
+                        }
+                    }
+                } catch (_: MobileException.Locked) {
+                    state.update { it.copy(library = Library(), copies = null) }
+                } catch (e: MobileException) {
+                    state.update { it.copy(error = e.message) }
+                }
+            }
+        }
+    }
+
+    /** From the engine, on a thread of its own. */
+    override fun changed(vault: Boolean) {
+        if (vault) vaultChanged.set(true)
+        told.trySend(Unit)
+    }
+
+    private fun refreshCopies() {
+        val copies = Copies(vault.backupStatus(), vault.syncStatus(), vault.syncSettings())
+        state.update { it.copy(copies = copies) }
+        hearNetwork(copies.settings.enabled && state.value.phase == Phase.Open)
+    }
+
+    /** Try a GitHub token; the form goes on once it worked. */
+    fun signIn(token: String, repository: String) = work {
+        val account = BackupAccount.github(token, repository)
+        state.update { it.copy(account = account) }
+    }
+
+    fun connectBackup(account: BackupAccount, folder: String, passphrase: String) = work {
+        vault.connectBackup(account, folder, passphrase)
+        refresh()
+        refreshCopies()
+        state.update { it.copy(page = Page.Recovery, account = null) }
+    }
+
+    fun restore(account: BackupAccount, folder: String, passphrase: String, password: String) = work {
+        try {
+            vault.restore(account, folder, passphrase, password)
+        } catch (e: MobileException) {
+            // It stopped between creating the vault and filling it: the
+            // rest of the way is connecting the backup.
+            if (vault.isInitialized() && !vault.isLocked()) opened(Page.Backup)
+            throw e
+        }
+        opened()
+    }
+
+    fun disconnectBackup() = work {
+        vault.disconnectBackup()
+        refreshCopies()
+    }
+
+    fun syncNow() = vault.syncSoon()
+
+    /** `null` when it cannot be read any more. */
+    fun recoverySheet(): RecoverySheet? = try {
+        vault.recoverySheet()
+    } catch (_: MobileException) {
+        null
+    }
+
+    fun save(settings: SyncSettings) = work {
+        vault.saveSyncSettings(settings)
+        refreshCopies()
+    }
+
+    fun offerPairing() = work {
+        val offer = vault.offerPairing()
+        state.update { it.copy(offer = offer) }
+    }
+
+    /** A link from outside the app: the person is asked before it is used. */
+    fun follow(link: String) {
+        state.update {
+            if (isPairingLink(link)) it.copy(link = link) else it.copy(error = app.getString(R.string.not_a_link))
+        }
+    }
+
+    fun answerLink(agreed: Boolean) {
+        val link = state.value.link ?: return
+        state.update { it.copy(link = null) }
+        if (!agreed) return
+        show(Page.Sync)
+        pairWith(link)
+    }
+
+    fun pairWith(link: String) = pair { vault.pairWithLink(link) }
+
+    fun pairNearby(address: String, code: String) = pair { vault.pairNearby(address, code) }
+
+    private fun pair(how: suspend () -> Unit) = work {
+        how()
+        refreshCopies()
+        state.update { it.copy(page = Page.Sync) }
+    }
+
+    fun remove(peer: Peer) = work {
+        vault.removePeer(peer.id)
+        refreshCopies()
+    }
+
+    fun exportFile(to: Uri, password: String) = work {
+        val sealed = vault.exportFile(password)
+        try {
+            app.contentResolver.openOutputStream(to, "wt")?.use { it.write(sealed) } ?: throw IOException()
+        } catch (e: IOException) {
+            throw MobileException.Vault(e.message ?: app.getString(R.string.file_not_written))
+        }
+        state.update { it.copy(page = null) }
+    }
+
+    fun importFile(from: Uri, password: String) = edit {
+        val sealed = readFile(app, from, limit = 64 * 1024 * 1024)
+            ?: throw MobileException.Vault(app.getString(R.string.file_not_read))
+        vault.importFile(sealed, password)
+    }
+
+    private val multicast by lazy {
+        app.getSystemService(WifiManager::class.java).createMulticastLock("oryxis").apply { setReferenceCounted(false) }
+    }
+
+    /** Wi-Fi drops the announcements of nearby devices unless asked not to. */
+    private fun hearNetwork(yes: Boolean) = if (yes) multicast.acquire() else multicast.release()
 
     /** One call to the engine at a time, off the main thread. */
     private fun work(block: suspend () -> Unit) {

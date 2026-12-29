@@ -21,8 +21,8 @@ android {
         applicationId = "dev.oryxisandroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
@@ -94,7 +94,8 @@ tasks.named("preBuild") { dependsOn(cargoBuild, uniffiBindings, terminalFont) }
 // The local tests run the real engine, built for this computer.
 val hostLibrary by tasks.registering(Exec::class) {
     workingDir = workspace
-    commandLine("cargo", "build", "--locked", "-p", "oryxis-mobile")
+    // With the GitHub the tests back up to.
+    commandLine("cargo", "build", "--locked", "-p", "oryxis-mobile", "--lib", "--example", "play_github")
 }
 
 tasks.withType<Test>().configureEach {
@@ -102,6 +103,8 @@ tasks.withType<Test>().configureEach {
     // Android's object cleaner, as Robolectric runs it, reaches into the JDK.
     jvmArgs("--add-exports=java.base/jdk.internal.ref=ALL-UNNAMED")
     systemProperty("jna.library.path", workspace.resolve("target/debug").path)
+    systemProperty("play_github", workspace.resolve("target/debug/examples/play_github").path)
+    environment("ORYXIS_TEST_GITHUB", "http://127.0.0.1:47853")
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
 }
 
@@ -111,6 +114,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.12.1")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 

@@ -83,7 +83,7 @@ that the app composes.
 | `oryxis-sync` | P2P sync engine: QUIC (quinn) + mDNS + STUN + signaling + HTTP relay fallback + Ed25519/X25519 + LWW conflict resolution; the encrypted snapshot every file transport writes, and the cloud transports (`cloud`: a OneDrive or Dropbox app folder, a GitHub repository) with one round and a compare-and-swap per provider |
 | `oryxis-oauth` | OAuth for a desktop app with no server of its own: the authorization code with PKCE answered at a loopback port (RFC 8252), the device authorization grant (RFC 8628), and the token requests around them. Knows no provider: the RDP Entra login and the cloud sync transports bring their endpoints |
 | `oryxis-relay` | Self-hostable signaling + relay HTTP server (axum + in-memory queues) |
-| `oryxis-mobile` | The engine behind the Android app (`android/`): vault and SSH over a UniFFI interface, with the host-key and login questions answered by the app |
+| `oryxis-mobile` | The engine behind the Android app (`android/`): vault, SSH, cloud backup and device sync over a UniFFI interface, with the host-key and login questions answered by the app |
 | `oryxis-mcp` | MCP server binary: JSON-RPC 2.0 over stdio, exposes SSH hosts to AI assistants. Distributed as a plugin, not bundled in the OS installers |
 | `oryxis-cloud` | Cloud provider abstraction: a `CloudProvider` trait split into discovery (list resources) and transport (open a channel: SSH / SSM / ECS Exec / kubectl exec) |
 | `oryxis-cloud-aws` | AWS provider: named profiles, static keys, IAM Identity Center (SSO), EC2 + ECS discovery |

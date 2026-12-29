@@ -56,7 +56,11 @@ fun App(model: AppModel) {
     Surface(Modifier.fillMaxSize()) {
         when (ui.phase) {
             Phase.Loading -> Unit
-            Phase.Create -> CreateVault(ui, model)
+            Phase.Create -> if (ui.page == Page.Restore) {
+                Restore(ui, model) { model.show(null as Page?) }
+            } else {
+                CreateVault(ui, model)
+            }
             Phase.Locked -> UnlockVault(ui, model)
             Phase.Open -> OpenVault(ui, model)
         }
@@ -76,12 +80,20 @@ private fun OpenVault(ui: UiState, model: AppModel) {
         Page.GenerateKey -> GenerateKey(ui, model, back)
         Page.ImportKey -> ImportKey(ui, model, back)
         Page.Servers -> Servers(ui, model, back)
+        Page.Backup -> Backup(ui, model, back)
+        Page.Recovery -> Recovery(ui, model, back)
+        Page.ExportFile -> ExportFile(ui, model, back)
+        Page.ImportFile -> ImportFile(ui, model, back)
+        Page.Sync -> Sync(ui, model, back)
+        Page.Pair -> PairDevice(ui, model)
+        // Only for a phone without a vault.
+        Page.Restore -> Unit
         null -> if (tab != null) TerminalScreen(tab, ui, model) else Sections(section, { section = it }, ui, model)
     }
     when (val question = ui.question) {
         is Question.HostKey -> HostKeyDialog(question)
         is Question.Login -> LoginDialog(question)
-        null -> Unit
+        null -> if (ui.link != null) LinkDialog(model)
     }
 }
 

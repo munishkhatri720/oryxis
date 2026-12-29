@@ -55,6 +55,7 @@ fun Hosts(ui: UiState, model: AppModel) {
         }.groupBy { it.group.orEmpty() }.toSortedMap(String.CASE_INSENSITIVE_ORDER)
     }
     LazyColumn {
+        ui.copies?.let { item { BackupWarning(it, model) } }
         if (ui.tabs.isNotEmpty()) {
             header { stringResource(R.string.open_sessions) }
             items(ui.tabs) { SessionRow(it, model) }

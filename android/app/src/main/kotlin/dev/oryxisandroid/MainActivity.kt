@@ -1,5 +1,6 @@
 package dev.oryxisandroid
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -33,9 +34,20 @@ class MainActivity : ComponentActivity() {
         // switcher.
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         enableEdgeToEdge()
+        if (savedInstanceState == null) follow(intent)
         setContent {
             MaterialTheme(colorScheme = colors) { App(model) }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    /** A pairing link, opened from a camera or another app. */
+    private fun follow(intent: Intent) {
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
     override fun onStart() {

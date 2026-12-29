@@ -2,6 +2,7 @@ package dev.oryxisandroid
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
@@ -9,6 +10,7 @@ import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.view.children
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,7 +36,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.oryxis_mobile.BackupAccount
+import uniffi.oryxis_mobile.HostAuth
+import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.KeyModifiers
+import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.TerminalKey
 import java.io.File
 import java.time.Duration
@@ -96,16 +103,131 @@ class AppTest {
 
     private fun createVault() {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
-        type("Vault password", "correct horse")
+        type("New password", "correct horse")
         type("Repeat the password", "correct horse")
         picture("1-create")
         tap("Create")
-        waitFor("the open vault") { model.ui.value.phase == Phase.Open }
+        waitFor("the open vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
+        // Creating a vault goes on to its backup.
+        assertEquals(Page.Backup, model.ui.value.page)
+    }
+
+    private fun createVaultWithoutBackup() {
+        createVault()
+        picture("1-backup")
+        app.onNodeWithText("Later").performScrollTo().performClick()
+        waitFor("the hosts") { model.ui.value.page == null }
+        app.onNodeWithText("There is no backup", substring = true).assertExists()
+    }
+
+    private fun signIn() {
+        type("GitHub token", "github_pat_test")
+        app.onNodeWithText("Next").performScrollTo().performClick()
+        waitFor("the account") { model.ui.value.account != null }
+    }
+
+    private fun <T> withGitHub(use: () -> T): T {
+        val played = ProcessBuilder(System.getProperty("play_github"), "47853").start()
+        try {
+            // It says its address once it listens.
+            checkNotNull(played.inputStream.bufferedReader().readLine())
+            return use()
+        } finally {
+            played.destroy()
+            played.waitFor()
+        }
+    }
+
+    @Test
+    fun aBackupIsSetUpAndSyncTurnedOn() = withGitHub {
+        createVault()
+        signIn()
+        val passphrase = app.onNode(hasText("Backup passphrase") and hasSetTextAction()).fetchSemanticsNode()
+            .config[SemanticsProperties.EditableText].text
+        assertEquals(23, passphrase.length)
+        type("Type the passphrase again", passphrase)
+        picture("9-backup")
+        tap("Connect")
+        waitFor("the backup") { model.ui.value.page == Page.Recovery && !model.ui.value.busy }
+        app.onNodeWithText(passphrase).assertExists()
+        picture("9-recovery")
+        app.onNodeWithText("I have it on paper").performScrollTo().performClick()
+        app.waitForIdle()
+        app.onNodeWithText("Tap to fix this").assertDoesNotExist()
+
+        tap("Settings")
+        picture("9-settings")
+        tap("Sync with your devices")
+        app.onNodeWithText("Sync this phone").performClick()
+        waitFor("sync") { model.ui.value.copies?.settings?.enabled == true && !model.ui.value.busy }
+        picture("9-sync")
+        assertTrue(model.ui.value.copies!!.settings.secrets)
+        app.onNodeWithText("Pair a device").performScrollTo().performClick()
+        app.onNodeWithText("Show a code on this phone instead").performScrollTo().performClick()
+        waitFor("the code") { model.ui.value.offer != null }
+        picture("9-pair")
+
+        // A link from outside waits for the person, and leads nowhere when
+        // they say no.
+        app.runOnUiThread { model.follow(model.ui.value.offer!!.link) }
+        waitFor("the question") { model.ui.value.link != null }
+        picture("9-link")
+        tap("Cancel")
+        waitFor("no question") { model.ui.value.link == null && !model.ui.value.busy }
+        assertTrue(model.ui.value.copies!!.sync.peers.isEmpty())
+    }
+
+    @Test
+    fun aNewPhoneGetsTheVaultBack() = withGitHub {
+        // The phone that is lost.
+        MobileVault.open(files.root.resolve("lost.db").path).use { lost ->
+            lost.create("old password")
+            lost.saveHost(
+                HostDraft(
+                    null, "Lost box", "example.org", 22u, "me", HostAuth.PASSWORD, "hunter2",
+                    keyId = null, identityId = null, group = null, jumpHosts = emptyList(),
+                ),
+            )
+            runBlocking {
+                lost.connectBackup(BackupAccount.github("github_pat_test", ""), "vault", "paper-and-pencil-42")
+            }
+        }
+
+        waitFor("the first screen") { model.ui.value.phase == Phase.Create }
+        tap("Restore from a backup")
+        signIn()
+        type("Backup passphrase", "not the right one")
+        type("New password", "new password")
+        type("Repeat the password", "new password")
+        tap("Restore")
+        waitFor("the refusal") { model.ui.value.error != null && !model.ui.value.busy }
+        assertEquals(Phase.Create, model.ui.value.phase)
+        picture("9-restore")
+        app.onNode(hasText("Backup passphrase") and hasSetTextAction()).performTextReplacement("paper-and-pencil-42")
+        tap("Restore")
+        waitFor("the vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
+        val host = model.ui.value.library.hosts.single()
+        assertEquals("Lost box", host.label)
+        assertTrue(host.hasPassword)
+        assertEquals(null, model.ui.value.copies!!.backup!!.problem)
+    }
+
+    @Test
+    fun theRecoverySheetFitsAPage() {
+        val page = Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        drawSheet(
+            Canvas(page), "Oryxis Mobile recovery sheet",
+            listOf("Repository" to "me/oryxis-sync", "Backup passphrase" to "abcde-fghij-kmnpq-rstuv"),
+            app.activity.getString(R.string.recovery_steps),
+        )
+        val file = File(System.getProperty("screens")!!).apply { mkdirs() }.resolve("9-sheet.png")
+        file.outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        assertTrue((0 until page.width).all { page.getPixel(it, page.height - 40) == Color.WHITE })
     }
 
     @Test
     fun aShellOpensOnAHostAddedWithAGeneratedKey() {
-        createVault()
+        createVaultWithoutBackup()
 
         tap("Keys")
         app.onNodeWithContentDescription("Add").performClick()
@@ -213,7 +335,7 @@ class AppTest {
 
     @Test
     fun anAppLeftForTooLongLocks() {
-        createVault()
+        createVaultWithoutBackup()
         app.runOnUiThread {
             model.settings.setLockAfter(5)
             model.leftForeground()

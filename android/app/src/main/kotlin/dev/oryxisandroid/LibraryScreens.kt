@@ -39,6 +39,7 @@ import uniffi.oryxis_mobile.Key
 import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.Snippet
 import uniffi.oryxis_mobile.SnippetDraft
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 @Composable
@@ -149,23 +150,28 @@ fun ImportKey(ui: UiState, model: AppModel, onBack: () -> Unit) {
 /** A key file is a few kilobytes of text: anything else is not one. */
 private suspend fun readKey(context: Context, file: Uri): String? = withContext(Dispatchers.IO) {
     try {
-        val limit = 64 * 1024
-        val bytes = context.contentResolver.openInputStream(file)?.use { input ->
-            val buffer = ByteArray(limit + 1)
-            var size = 0
-            while (size < buffer.size) {
-                val read = input.read(buffer, size, buffer.size - size)
-                if (read < 0) break
-                size += read
-            }
-            buffer.copyOf(size)
-        }
-        bytes?.takeIf { it.size <= limit }?.decodeToString(throwOnInvalidSequence = true)
-    } catch (_: IOException) {
-        null
-    } catch (_: SecurityException) {
+        readFile(context, file, limit = 64 * 1024)?.decodeToString(throwOnInvalidSequence = true)
+    } catch (_: CharacterCodingException) {
         null
     }
+}
+
+/** `null` when it cannot be read or is longer than [limit]. */
+fun readFile(context: Context, file: Uri, limit: Int): ByteArray? = try {
+    context.contentResolver.openInputStream(file)?.use { input ->
+        val read = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        while (read.size() <= limit) {
+            val size = input.read(buffer)
+            if (size < 0) break
+            read.write(buffer, 0, size)
+        }
+        read.toByteArray().takeIf { it.size <= limit }
+    }
+} catch (_: IOException) {
+    null
+} catch (_: SecurityException) {
+    null
 }
 
 @Composable

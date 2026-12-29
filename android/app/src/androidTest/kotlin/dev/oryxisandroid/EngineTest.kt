@@ -2,11 +2,13 @@ package dev.oryxisandroid
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.MobileException
@@ -39,6 +41,15 @@ class EngineTest {
             }
         } finally {
             dir.listFiles { f -> f.name.startsWith(file.name) }?.forEach { it.delete() }
+        }
+    }
+
+    /** GitHub refusing a made-up token means that its certificate was
+     *  accepted, by Android's own check. */
+    @Test
+    fun theEngineReachesGitHub() {
+        assertThrows(MobileException.Backup::class.java) {
+            runBlocking { BackupAccount.github("github_pat_made_up", "") }
         }
     }
 }

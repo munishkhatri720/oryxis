@@ -66,11 +66,7 @@ fun CreateVault(ui: UiState, model: AppModel) = Gate(R.string.create_title, ui) 
     var repeated by remember { mutableStateOf("") }
     var save by remember { mutableStateOf(false) }
     Text(stringResource(R.string.create_hint))
-    Field(stringResource(R.string.vault_password), password, secret = true) { password = it }
-    Field(stringResource(R.string.repeat_password), repeated, secret = true) { repeated = it }
-    if (repeated.isNotEmpty() && repeated != password) {
-        Text(stringResource(R.string.passwords_differ), color = MaterialTheme.colorScheme.error)
-    }
+    NewPassword(password, repeated, { password = it }) { repeated = it }
     if (canRemember) Remember(save) { save = it }
     Button(
         {
@@ -81,6 +77,19 @@ fun CreateVault(ui: UiState, model: AppModel) = Gate(R.string.create_title, ui) 
         },
         enabled = !ui.busy && password.isNotEmpty() && password == repeated,
     ) { Text(stringResource(R.string.create)) }
+    OutlinedButton({ model.show(Page.Restore) }, enabled = !ui.busy) {
+        Text(stringResource(R.string.restore_title))
+    }
+}
+
+/** A password to be set, typed twice. */
+@Composable
+fun NewPassword(password: String, repeated: String, onPassword: (String) -> Unit, onRepeated: (String) -> Unit) {
+    Field(stringResource(R.string.new_password), password, secret = true, onChange = onPassword)
+    Field(stringResource(R.string.repeat_password), repeated, secret = true, onChange = onRepeated)
+    if (repeated.isNotEmpty() && repeated != password) {
+        Text(stringResource(R.string.passwords_differ), color = MaterialTheme.colorScheme.error)
+    }
 }
 
 @Composable

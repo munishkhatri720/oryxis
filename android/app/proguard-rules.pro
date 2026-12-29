@@ -2,3 +2,6 @@
 -keep class com.sun.jna.** { *; }
 -keep class uniffi.** { *; }
 -dontwarn java.awt.**
+# The engine calls these by name.
+-keep class org.rustls.platformverifier.** { *; }
+-keep class dev.oryxisandroid.Tls { *; }
