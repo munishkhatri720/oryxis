@@ -47,7 +47,8 @@ impl TerminalSession {
         self.session.is_alive()
     }
 
-    pub fn close(&self) {
+    /// End the shell. Not `close`: Kotlin's own `close()` frees the object.
+    pub fn disconnect(&self) {
         self.session.close();
     }
 }

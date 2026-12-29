@@ -1,0 +1,3 @@
+[bindings.kotlin]
+# Release objects with Android's cleaner, and with JNA's below API 33.
+android = true
