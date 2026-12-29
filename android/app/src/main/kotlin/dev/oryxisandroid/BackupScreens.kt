@@ -255,8 +255,7 @@ private fun ServiceSignIn(
     Button(
         {
             model.signIn(service, id, secret.takeIf { google }) { page ->
-                model.leavingBriefly = true
-                openPage(context, page)
+                openPage(context, page, model)
             }
         },
         enabled = !ui.busy && id.isNotBlank() && (!google || secret.isNotBlank()),
@@ -424,13 +423,13 @@ fun ImportFile(ui: UiState, model: AppModel, onBack: () -> Unit) {
 private fun OpenPage(name: Int, address: String, model: AppModel) {
     val context = LocalContext.current
     OutlinedButton({
-        model.leavingBriefly = true
-        openPage(context, address)
+        openPage(context, address, model)
     }) { Text(stringResource(name)) }
 }
 
-private fun openPage(context: Context, address: String) = try {
+private fun openPage(context: Context, address: String, model: AppModel) = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(address)))
+    model.leavingBriefly = true
 } catch (_: android.content.ActivityNotFoundException) {
     // No browser on this phone.
 }
