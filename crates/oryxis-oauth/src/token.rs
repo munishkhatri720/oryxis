@@ -1,6 +1,8 @@
 //! The token endpoint's two requests a desktop app makes: trading an
 //! authorization code (RFC 6749 4.1.3, with PKCE's verifier) and
-//! refreshing (RFC 6749 6). A public client: no secret goes with either.
+//! refreshing (RFC 6749 6). A public client: no secret goes with either,
+//! except where a provider hands one to installed apps and wants it back
+//! (Google; the callers' `extra`).
 
 use std::fmt;
 use std::time::Duration;

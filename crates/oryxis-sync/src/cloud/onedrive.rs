@@ -29,6 +29,7 @@ pub(crate) fn authorization_request(app: &App) -> oryxis_oauth::AuthorizationReq
         authorize_url: app.endpoints.authorize.clone(),
         token_url: app.endpoints.token.clone(),
         client_id: app.client_id.clone(),
+        client_secret: app.client_secret.clone(),
         scope: Some(SCOPE.to_owned()),
         // Microsoft takes a loopback redirect on any port, registered as
         // `http://localhost` (no path): the Entra login's own rule.
@@ -84,7 +85,7 @@ pub(crate) async fn read(client: &Client, bearer: &str, folder: &str) -> Result<
     let signature = fetch(client, bearer, &file_in(folder, SIGNATURE_NAME), MAX_SIGNATURE)
         .await?
         .map(|(_, bytes)| String::from_utf8_lossy(&bytes).trim().to_owned());
-    Ok(Remote { snapshot, signature, version })
+    Ok(Remote { snapshot, copies: Vec::new(), signature, version })
 }
 
 /// Make the vault's folder in the app folder; one already there is fine.

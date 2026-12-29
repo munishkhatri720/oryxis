@@ -20,6 +20,7 @@ const TARGET_KEYS: &[&str] = &[
     "sync_webdav_url",
     "sync_onedrive_account",
     "sync_dropbox_account",
+    "sync_gdrive_account",
     "sync_github_repo",
     "sync_cloud_folder",
     "sync_cloud_folder_place",
@@ -34,10 +35,11 @@ pub(crate) struct TargetConfig {
     pub folder_path: String,
     pub git_remote: String,
     pub webdav_url: String,
-    /// The account id of a OneDrive / Dropbox grant (the target is a
-    /// folder of its app folder).
+    /// The account id of a OneDrive / Dropbox / Google Drive grant (the
+    /// target is a folder of its app folder).
     pub onedrive_account: String,
     pub dropbox_account: String,
+    pub gdrive_account: String,
     /// GitHub's repository, `owner/name`.
     pub github_repo: String,
     /// The vault's CHOSEN folder in the app folder or the repository;
@@ -58,7 +60,7 @@ pub(crate) struct TargetConfig {
 /// repository.
 pub(crate) fn cloud_place_key(transport: &str, account_id: &str, repo: &str) -> Option<String> {
     match transport {
-        "onedrive" | "dropbox" => {
+        "onedrive" | "dropbox" | "gdrive" => {
             let id = account_id.trim();
             (!id.is_empty()).then(|| format!("{transport}:{id}"))
         }
@@ -115,10 +117,11 @@ impl TargetConfig {
                     None => format!("git:{remote}"),
                 }
             }
-            "onedrive" | "dropbox" | "github" => {
+            "onedrive" | "dropbox" | "gdrive" | "github" => {
                 let account = match self.transport.as_str() {
                     "onedrive" => &self.onedrive_account,
                     "dropbox" => &self.dropbox_account,
+                    "gdrive" => &self.gdrive_account,
                     _ => "",
                 };
                 // The Git transport's key for the same repository is the
@@ -165,6 +168,7 @@ impl TargetConfig {
             webdav_url: get("sync_webdav_url"),
             onedrive_account: account_id("sync_onedrive_account"),
             dropbox_account: account_id("sync_dropbox_account"),
+            gdrive_account: account_id("sync_gdrive_account"),
             github_repo: get("sync_github_repo"),
             cloud_folder: get("sync_cloud_folder"),
             cloud_folder_place: get("sync_cloud_folder_place"),
@@ -212,6 +216,7 @@ impl crate::app::Oryxis {
             webdav_url: sync.webdav.url.clone(),
             onedrive_account: sync.onedrive.account.as_ref().map(|a| a.id.clone()).unwrap_or_default(),
             dropbox_account: sync.dropbox.account.as_ref().map(|a| a.id.clone()).unwrap_or_default(),
+            gdrive_account: sync.gdrive.account.as_ref().map(|a| a.id.clone()).unwrap_or_default(),
             github_repo: sync.github.repo.clone(),
             cloud_folder: if sync.cloud_folder_saved { sync.cloud_folder.clone() } else { String::new() },
             cloud_folder_place: sync.cloud_folder_place.clone(),
@@ -285,6 +290,11 @@ mod tests {
         b.cloud_folder_place = "dropbox:drive-1".into();
         assert_ne!(a.key(), b.key(), "the same id at two providers is two targets");
         assert_eq!(a.key().as_deref(), Some("onedrive:drive-1/work"));
+        let mut drive = config("gdrive");
+        drive.gdrive_account = "drive-1".into();
+        drive.cloud_folder = "work".into();
+        drive.cloud_folder_place = "gdrive:drive-1".into();
+        assert_eq!(drive.key().as_deref(), Some("gdrive:drive-1/work"));
         let mut home = a.clone();
         home.cloud_folder = "home".into();
         assert_ne!(a.key(), home.key(), "two folders of one account are two targets");

@@ -79,7 +79,42 @@ struct World {
     /// Refresh tokens already spent: GitHub and Microsoft retire one at
     /// its first use.
     spent: Vec<String>,
+    /// Google Drive: every file and folder, a name being free to repeat.
+    drive: Vec<DriveItem>,
+    /// Google Drive: armed like `interfere`, landing after this device's
+    /// next snapshot write instead of after its read.
+    interfere_after_write: Option<(String, Vec<u8>)>,
+    /// Google Drive: armed like `interfere`, landing right before this
+    /// device's next snapshot write, too late for it to notice.
+    interfere_unseen: Option<(String, Vec<u8>)>,
+    /// Google Drive: a snapshot another device makes in folders of its
+    /// own, coming up right after this device's next snapshot write.
+    twin_after_write: Option<Vec<u8>>,
+    /// Google Drive: the resumable upload under way: the query's file id
+    /// (none for a new file), the metadata, the length, the bytes so far.
+    session: Option<(Option<String>, Value, usize, Vec<u8>)>,
+    /// Google Drive: pieces a resumable upload took.
+    pieces: usize,
+    /// Google Drive: the listing leaves out snapshots (one not caught up
+    /// with a file just made).
+    listing_lags: bool,
 }
+
+/// A file or folder of the played Google Drive.
+#[derive(Clone, Default)]
+struct DriveItem {
+    id: String,
+    name: String,
+    folder: bool,
+    parent: String,
+    created: u64,
+    revision: u64,
+    bytes: Vec<u8>,
+    properties: Value,
+    trashed: bool,
+}
+
+const DRIVE_FOLDER: &str = "application/vnd.google-apps.folder";
 
 impl World {
     fn id(&mut self, kind: &str) -> String {
@@ -126,6 +161,81 @@ impl World {
         }
     }
 
+    /// The bytes at `path` below the place, whichever provider is played.
+    fn current(&self, path: &str) -> Vec<u8> {
+        match &self.head {
+            Some(head) => self.github_file(head, path),
+            None if !self.drive.is_empty() => self.drive_at(path).map(|i| self.drive[i].bytes.clone()),
+            None => self.files.get(path).map(|(_, bytes)| bytes.clone()),
+        }
+        .unwrap()
+    }
+
+    /// Google Drive: a new file or folder in `parent`.
+    fn drive_make(&mut self, parent: &str, name: &str, folder: bool, bytes: Vec<u8>) -> String {
+        let id = self.id("g");
+        let n = self.next;
+        self.drive.push(DriveItem {
+            id: id.clone(),
+            name: name.to_owned(),
+            folder,
+            parent: parent.to_owned(),
+            created: n,
+            revision: n,
+            bytes,
+            ..Default::default()
+        });
+        id
+    }
+
+    /// Google Drive: the first thing named `name` in `parent`.
+    fn drive_child(&self, parent: &str, name: &str) -> Option<usize> {
+        self.drive.iter().position(|i| i.parent == parent && i.name == name && !i.trashed)
+    }
+
+    fn drive_at(&self, path: &str) -> Option<usize> {
+        let (folder, name) = path.split_once('/')?;
+        let root = &self.drive[self.drive_child("root", "Oryxis")?].id;
+        let folder = &self.drive[self.drive_child(root, folder)?].id;
+        self.drive_child(folder, name)
+    }
+
+    fn drive_write(&mut self, at: usize, bytes: Vec<u8>) {
+        self.next += 1;
+        self.drive[at].revision = self.next;
+        self.drive[at].bytes = bytes;
+    }
+
+    /// Google Drive: another device writes `path`, over the file there or
+    /// making it and its folders.
+    fn drive_put(&mut self, path: &str, bytes: Vec<u8>) {
+        if let Some(at) = self.drive_at(path) {
+            return self.drive_write(at, bytes);
+        }
+        let (folder, name) = path.split_once('/').unwrap();
+        let mut parent = "root".to_owned();
+        for step in ["Oryxis", folder] {
+            parent = match self.drive_child(&parent, step) {
+                Some(at) => self.drive[at].id.clone(),
+                None => self.drive_make(&parent, step, true, Vec::new()),
+            };
+        }
+        self.drive_make(&parent, name, false, bytes);
+    }
+
+    /// Google Drive: a second app folder, with a second folder of the
+    /// vault in it, holding `bytes` as its snapshot.
+    fn drive_twin(&mut self, bytes: Vec<u8>) {
+        let root = self.drive_make("root", "Oryxis", true, Vec::new());
+        let folder = self.drive_make(&root, FOLDER, true, Vec::new());
+        self.drive_make(&folder, SNAPSHOT_NAME, false, bytes);
+    }
+
+    /// Google Drive: the snapshots that count as there.
+    fn drive_snapshots(&self) -> Vec<&DriveItem> {
+        self.drive.iter().filter(|i| i.name == SNAPSHOT_NAME && !i.trashed).collect()
+    }
+
     fn github_file(&self, commit: &str, name: &str) -> Option<Vec<u8>> {
         let (tree, _) = self.commits.get(commit)?;
         self.blobs.get(self.trees.get(tree)?.get(name)?).cloned()
@@ -168,6 +278,15 @@ async fn serve(provider: Provider) -> Played {
                 if path == "/token" {
                     let form = String::from_utf8_lossy(&body).to_string();
                     w.token_requests.push(form.clone());
+                    if provider == Provider::GoogleDrive && !w.refuse_renewal {
+                        // Google wants the secret back, never retires the
+                        // refresh token and sends no new one.
+                        if !form.split('&').any(|p| p == "client_secret=test-secret") {
+                            return reply(StatusCode::BAD_REQUEST, json!({ "error": "invalid_request", "error_description": "client_secret is missing." }));
+                        }
+                        let n = w.id("");
+                        return reply(StatusCode::OK, json!({ "access_token": format!("at-{n}"), "expires_in": 3599, "token_type": "Bearer" }));
+                    }
                     let spent = form.split('&').find_map(|p| p.strip_prefix("refresh_token=")).map(str::to_owned);
                     if w.refuse_renewal || spent.as_ref().is_some_and(|t| w.spent.contains(t)) {
                         return reply(StatusCode::BAD_REQUEST, json!({ "error": "invalid_grant", "error_description": "revoked" }));
@@ -196,11 +315,13 @@ async fn serve(provider: Provider) -> Played {
                     Provider::OneDrive => onedrive(&mut w, &base, &method, &uri, &headers, body),
                     Provider::Dropbox => dropbox(&mut w, &uri, &headers, body),
                     Provider::GitHub => github(&mut w, &method, &uri, body),
+                    Provider::GoogleDrive => gdrive(&mut w, &base, &method, &uri, &headers, body),
                 }
             }
         }
     };
-    let app = axum::Router::new().fallback(handler);
+    // The played server's own limit is far below a snapshot's piece.
+    let app = axum::Router::new().fallback(handler).layer(axum::extract::DefaultBodyLimit::disable());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     Played { world, saved, base }
 }
@@ -448,11 +569,211 @@ fn github(w: &mut World, method: &Method, uri: &Uri, body: Bytes) -> Response {
     }
 }
 
+/// A quoted string of a Drive query, its escapes undone.
+fn drive_literal(text: &str) -> String {
+    let inner = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\'')).expect("a quoted string");
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        assert_ne!(c, '\'', "an unescaped quote: {text}");
+        out.push(if c == '\\' { chars.next().unwrap() } else { c });
+    }
+    out
+}
+
+/// Whether `item` answers a Drive query: the terms the round uses,
+/// joined by `and`.
+fn drive_matches(item: &DriveItem, query: &str) -> bool {
+    query.split(" and ").all(|term| {
+        if term == "trashed = false" {
+            !item.trashed
+        } else if let Some(parent) = term.strip_suffix(" in parents") {
+            item.parent == drive_literal(parent)
+        } else if let Some(name) = term.strip_prefix("name = ") {
+            item.name == drive_literal(name)
+        } else if let Some(kind) = term.strip_prefix("mimeType = ") {
+            item.folder == (drive_literal(kind) == DRIVE_FOLDER)
+        } else if let Some(kind) = term.strip_prefix("mimeType != ") {
+            item.folder != (drive_literal(kind) == DRIVE_FOLDER)
+        } else {
+            panic!("a query term the round does not use: {term}")
+        }
+    })
+}
+
+fn drive_json(item: &DriveItem) -> Value {
+    let mut json = json!({
+        "id": item.id,
+        "name": item.name,
+        "createdTime": format!("2026-01-01T00:00:00.{:03}Z", item.created),
+    });
+    if !item.folder {
+        json["headRevisionId"] = json!(format!("rev-{}", item.revision));
+    }
+    if item.properties.is_object() {
+        json["appProperties"] = item.properties.clone();
+    }
+    json
+}
+
+/// An upload lands: over the file `id`, or as a new one.
+fn drive_upload(w: &mut World, id: Option<&str>, metadata: &Value, bytes: Vec<u8>) -> Response {
+    let at = id.map(|id| w.drive.iter().position(|i| i.id == id));
+    let name = match at {
+        Some(None) => return StatusCode::NOT_FOUND.into_response(),
+        Some(Some(at)) => w.drive[at].name.clone(),
+        None => metadata["name"].as_str().unwrap().to_owned(),
+    };
+    let snapshot = name == SNAPSHOT_NAME;
+    if snapshot {
+        w.snapshot_writes += 1;
+        if let Some((path, theirs)) = w.interfere_unseen.take() {
+            w.drive_put(&path, theirs);
+        }
+    }
+    let at = match at.flatten() {
+        Some(at) => {
+            w.drive_write(at, bytes);
+            at
+        }
+        None => {
+            let parent = metadata["parents"][0].as_str().unwrap().to_owned();
+            assert!(w.drive.iter().any(|i| i.id == parent && i.folder), "a file goes into a folder that is there");
+            w.drive_make(&parent, &name, false, bytes);
+            w.drive.len() - 1
+        }
+    };
+    if metadata["appProperties"].is_object() {
+        w.drive[at].properties = metadata["appProperties"].clone();
+    }
+    let answer = drive_json(&w.drive[at]);
+    if snapshot {
+        if let Some((path, theirs)) = w.interfere_after_write.take() {
+            w.drive_put(&path, theirs);
+        }
+        if let Some(theirs) = w.twin_after_write.take() {
+            w.drive_twin(theirs);
+        }
+    }
+    reply(StatusCode::OK, answer)
+}
+
+/// The metadata and the content of a `multipart/related` body.
+fn multipart(headers: &HeaderMap, body: &[u8]) -> (Value, Vec<u8>) {
+    let kind = headers["content-type"].to_str().unwrap();
+    let boundary = kind.strip_prefix("multipart/related; boundary=").expect("multipart/related").to_owned();
+    let find = |from: usize, what: &str| body[from..].windows(what.len()).position(|w| w == what.as_bytes()).map(|at| from + at).unwrap();
+    let mut parts = Vec::new();
+    let mut at = 0;
+    for _ in 0..2 {
+        assert!(body[at..].starts_with(format!("--{boundary}\r\n").as_bytes()));
+        let start = find(at, "\r\n\r\n") + 4;
+        let end = find(start, &format!("\r\n--{boundary}"));
+        parts.push(body[start..end].to_vec());
+        at = end + 2;
+    }
+    assert_eq!(&body[at..], format!("--{boundary}--\r\n").as_bytes());
+    let content = parts.pop().unwrap();
+    (serde_json::from_slice(&parts[0]).unwrap(), content)
+}
+
+fn gdrive(w: &mut World, base: &str, method: &Method, uri: &Uri, headers: &HeaderMap, body: Bytes) -> Response {
+    let query: HashMap<String, String> =
+        url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).into_owned().collect();
+    let get = |name: &str| query.get(name).map(String::as_str);
+    let posted = || serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null);
+    let id = uri.path().strip_prefix("/files/").map(str::to_owned);
+    match (method.as_str(), uri.path()) {
+        ("GET", "/about") => {
+            assert_eq!(get("fields"), Some("user(permissionId,emailAddress,displayName)"), "Google refuses it without fields");
+            return reply(StatusCode::OK, json!({ "user": { "permissionId": "0042", "emailAddress": "me@gmail.com", "displayName": "Me" } }));
+        }
+        ("PUT", "/session") => {
+            let (id, metadata, length, mut so_far) = w.session.take().expect("a session is open");
+            let range = headers["content-range"].to_str().unwrap().to_owned();
+            assert_eq!(range, format!("bytes {}-{}/{length}", so_far.len(), so_far.len() + body.len() - 1));
+            let last = so_far.len() + body.len() == length;
+            assert!(last || body.len().is_multiple_of(256 * 1024), "a piece is a multiple of 256 KiB");
+            w.pieces += 1;
+            // The first piece is taken in part only: the rest is asked
+            // for again, from where the answer says.
+            let taken = if w.pieces == 1 && !last { 256 * 1024 } else { body.len() };
+            so_far.extend_from_slice(&body[..taken]);
+            if so_far.len() == length {
+                return drive_upload(w, id.as_deref(), &metadata, so_far);
+            }
+            if let Some((path, theirs)) = w.interfere.take() {
+                w.drive_put(&path, theirs);
+            }
+            let range = format!("bytes=0-{}", so_far.len() - 1);
+            w.session = Some((id, metadata, length, so_far));
+            return (StatusCode::PERMANENT_REDIRECT, [("range", range)]).into_response();
+        }
+        ("GET", "/files") => {
+            let q = get("q").unwrap();
+            let mut found: Vec<Value> = w
+                .drive
+                .iter()
+                .filter(|i| drive_matches(i, q) && !(w.listing_lags && i.name == SNAPSHOT_NAME))
+                .map(drive_json)
+                .collect();
+            // Newest first and one to a page: the round follows the pages
+            // and orders the copies itself.
+            found.reverse();
+            let page: usize = get("pageToken").map_or(0, |t| t.parse().unwrap());
+            let mut answer = json!({ "files": found.get(page).into_iter().collect::<Vec<_>>() });
+            if page + 1 < found.len() {
+                answer["nextPageToken"] = json!((page + 1).to_string());
+            }
+            return reply(StatusCode::OK, answer);
+        }
+        _ => {}
+    }
+    match (method.as_str(), id, get("uploadType")) {
+        ("POST", None, None) => {
+            let made = posted();
+            assert_eq!(made["mimeType"], DRIVE_FOLDER);
+            let id = w.drive_make(made["parents"][0].as_str().unwrap_or("root"), made["name"].as_str().unwrap(), true, Vec::new());
+            reply(StatusCode::OK, json!({ "id": id }))
+        }
+        ("PATCH", Some(id), Some("media")) => drive_upload(w, Some(&id), &Value::Null, body.to_vec()),
+        ("POST" | "PATCH", id, Some("multipart")) => {
+            let (metadata, content) = multipart(headers, &body);
+            drive_upload(w, id.as_deref(), &metadata, content)
+        }
+        ("POST" | "PATCH", id, Some("resumable")) => {
+            let length = headers["x-upload-content-length"].to_str().unwrap().parse().unwrap();
+            w.session = Some((id, posted(), length, Vec::new()));
+            (StatusCode::OK, [("location", format!("{base}/session?upload_id=u1"))]).into_response()
+        }
+        ("GET" | "PATCH", Some(id), None) => {
+            let Some(at) = w.drive.iter().position(|i| i.id == id) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            if method == Method::PATCH {
+                assert_eq!(posted(), json!({ "trashed": true }));
+                w.drive[at].trashed = true;
+            } else if get("alt") == Some("media") {
+                let bytes = w.drive[at].bytes.clone();
+                // Another device writes between this read and its write.
+                if w.drive[at].name == SNAPSHOT_NAME {
+                    if let Some((path, theirs)) = w.interfere.take() {
+                        w.drive_put(&path, theirs);
+                    }
+                }
+                return (StatusCode::OK, bytes).into_response();
+            }
+            reply(StatusCode::OK, drive_json(&w.drive[at]))
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 fn app_for(provider: Provider, base: &str) -> App {
     App {
         provider,
         client_id: "test-app".into(),
-        client_secret: None,
+        client_secret: (provider == Provider::GoogleDrive).then(|| "test-secret".into()),
         slug: Some("oryxis-test".into()),
         endpoints: Endpoints {
             authorize: format!("{base}/authorize"),
@@ -530,14 +851,7 @@ async fn a_lost_compare_and_swap_merges_again(provider: Provider) {
     // Between this device's read and its write, another one writes: a
     // device that holds charlie too and added echo.
     let other = vault_with(&["echo"]);
-    let current = {
-        let world = played.world.lock().unwrap();
-        match &world.head {
-            Some(head) => world.github_file(head, &snapshot_in(FOLDER)),
-            None => world.files.get(&snapshot_in(FOLDER)).map(|(_, bytes)| bytes.clone()),
-        }
-        .unwrap()
-    };
+    let current = played.world.lock().unwrap().current(&snapshot_in(FOLDER));
     crate::merge_snapshot(&other, &current, &SECRET).unwrap();
     played.world.lock().unwrap().interfere = Some((snapshot_in(FOLDER), crate::build_full_snapshot(&other, &SECRET).unwrap()));
     let mine = vault_with(&["alpha"]);
@@ -610,14 +924,7 @@ async fn two_vaults_share_an_account_in_two_folders(provider: Provider) {
     // While work writes again, home's device writes too. On GitHub the
     // head moved: work loses the swap, reads again, and writes on top.
     let other_home = vault_with(&["gamma"]);
-    let current = {
-        let world = played.world.lock().unwrap();
-        match &world.head {
-            Some(head) => world.github_file(head, &snapshot_in("home")),
-            None => world.files.get(&snapshot_in("home")).map(|(_, bytes)| bytes.clone()),
-        }
-        .unwrap()
-    };
+    let current = played.world.lock().unwrap().current(&snapshot_in("home"));
     crate::merge_snapshot(&other_home, &current, &SECRET).unwrap();
     played.world.lock().unwrap().interfere = Some((snapshot_in("home"), crate::build_full_snapshot(&other_home, &SECRET).unwrap()));
     work.lock().unwrap().save_connection(&Connection::new("delta", "10.0.0.2"), None).unwrap();
@@ -688,6 +995,241 @@ async fn github_rounds() {
     a_refused_access_token_renews_and_keeps_the_grant(Provider::GitHub).await;
     concurrent_renewals_spend_the_refresh_token_once(Provider::GitHub).await;
     two_vaults_share_an_account_in_two_folders(Provider::GitHub).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_rounds() {
+    a_second_vault_reads_what_the_first_wrote(Provider::GoogleDrive).await;
+    a_lost_compare_and_swap_merges_again(Provider::GoogleDrive).await;
+    a_withdrawn_grant_asks_for_a_new_sign_in(Provider::GoogleDrive).await;
+    a_refused_access_token_renews_and_keeps_the_grant(Provider::GoogleDrive).await;
+    concurrent_renewals_spend_the_refresh_token_once(Provider::GoogleDrive).await;
+    two_vaults_share_an_account_in_two_folders(Provider::GoogleDrive).await;
+}
+
+/// Google sends no new refresh token with a renewal: the one the sign-in
+/// gave is kept, and the renewal carries the registration's secret.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_renews_with_the_secret_and_keeps_the_refresh_token() {
+    let played = serve(Provider::GoogleDrive).await;
+    let grant: SharedGrant = Arc::new(Mutex::new(Grant::from_stored(r#"{"refresh_token":"rt-old"}"#)));
+    round(&played, Provider::GoogleDrive, &grant, &vault_with(&["alpha"])).await.unwrap();
+    let requests = played.world.lock().unwrap().token_requests.clone();
+    assert_eq!(requests.len(), 1, "one renewal for the whole round");
+    assert!(requests[0].contains("refresh_token=rt-old") && requests[0].contains("client_secret=test-secret"));
+    let kept = grant.lock().unwrap();
+    let kept = kept.as_ref().unwrap();
+    assert!(kept.stored().contains("rt-old") && kept.is_saved());
+}
+
+/// What `device` would write, having merged what is there now.
+fn theirs(played: &Played, device: &Arc<Mutex<VaultStore>>) -> Vec<u8> {
+    let current = played.world.lock().unwrap().current(&snapshot_in(FOLDER));
+    crate::merge_snapshot(device, &current, &SECRET).unwrap();
+    crate::build_full_snapshot(device, &SECRET).unwrap()
+}
+
+/// Another device's write right after ours, before the look back: seen,
+/// and merged in the same round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_sees_a_write_that_came_after_its_own() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    round(&played, provider, &grant, &vault_with(&["charlie"])).await.unwrap();
+    let bytes = theirs(&played, &vault_with(&["echo"]));
+    played.world.lock().unwrap().interfere_after_write = Some((snapshot_in(FOLDER), bytes));
+    let mine = vault_with(&["alpha"]);
+    round(&played, provider, &grant, &mine).await.unwrap();
+    assert_eq!(labels(&mine), vec!["alpha", "charlie", "echo"]);
+    let reader = vault_with(&[]);
+    round(&played, provider, &grant, &reader).await.unwrap();
+    assert_eq!(labels(&reader), vec!["alpha", "charlie", "echo"]);
+}
+
+/// The race Drive leaves open: a write between our last look and our own
+/// is replaced unseen. The device that made it still holds its edits, so
+/// its next round puts them back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_heals_a_write_it_replaced_unseen() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    round(&played, provider, &grant, &vault_with(&["charlie"])).await.unwrap();
+    let other = vault_with(&["echo"]);
+    let bytes = theirs(&played, &other);
+    played.world.lock().unwrap().interfere_unseen = Some((snapshot_in(FOLDER), bytes));
+    let mine = vault_with(&["alpha"]);
+    round(&played, provider, &grant, &mine).await.unwrap();
+    assert_eq!(labels(&mine), vec!["alpha", "charlie"], "the replaced write went unseen");
+
+    round(&played, provider, &grant, &other).await.unwrap();
+    round(&played, provider, &grant, &mine).await.unwrap();
+    assert_eq!(labels(&other), vec!["alpha", "charlie", "echo"]);
+    assert_eq!(labels(&mine), vec!["alpha", "charlie", "echo"]);
+}
+
+/// A signature counts only for the snapshot it was written for: one left
+/// beside a snapshot replaced since does not make the round skip it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_ignores_a_signature_of_another_revision() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    let mine = vault_with(&["alpha"]);
+    round(&played, provider, &grant, &mine).await.unwrap();
+    // A device that never saw alpha replaced the snapshot; its signature
+    // did not make it, and ours still says what our vault says.
+    let blind = crate::build_full_snapshot(&vault_with(&[]), &SECRET).unwrap();
+    played.world.lock().unwrap().drive_put(&snapshot_in(FOLDER), blind);
+    round(&played, provider, &grant, &mine).await.unwrap();
+    let reader = vault_with(&[]);
+    round(&played, provider, &grant, &reader).await.unwrap();
+    assert_eq!(labels(&reader), vec!["alpha"], "the edits are back in the snapshot");
+}
+
+/// Two devices that started at once made two folders and two snapshots.
+/// Any one device's round merges both into the older and trashes the
+/// other, so nothing waits for the device that wrote it to come back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_settles_duplicates_without_losing_either() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    let snapshot = |label: &str| crate::build_full_snapshot(&vault_with(&[label]), &SECRET).unwrap();
+    let oldest = {
+        let mut w = played.world.lock().unwrap();
+        w.drive_put(&snapshot_in(FOLDER), snapshot("alpha"));
+        // A second app folder with its own vault folder, and a second
+        // file in the first vault folder.
+        w.drive_twin(snapshot("bravo"));
+        let first = w.drive[1].id.clone();
+        w.drive_make(&first, SNAPSHOT_NAME, false, snapshot("charlie"));
+        assert_eq!(w.drive_snapshots().len(), 3);
+        w.drive[2].id.clone()
+    };
+    let app = app_for(provider, &played.base);
+    let noop = |_: &str| Ok(());
+    let auth = Auth { app: &app, grant: &grant, save: &noop };
+    assert_eq!(folders(&Place::AppFolder, &auth).await.unwrap(), vec![FOLDER], "two folders of one name are one vault");
+
+    let reader = vault_with(&[]);
+    round(&played, provider, &grant, &reader).await.unwrap();
+    assert_eq!(labels(&reader), vec!["alpha", "bravo", "charlie"]);
+    {
+        let w = played.world.lock().unwrap();
+        let left: Vec<&str> = w.drive_snapshots().iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(left, vec![oldest.as_str()], "the oldest counts, the merged ones are in the trash");
+        assert_eq!(w.snapshot_writes, 1);
+    }
+    let second = vault_with(&[]);
+    round(&played, provider, &grant, &second).await.unwrap();
+    assert_eq!(labels(&second), vec!["alpha", "bravo", "charlie"]);
+    assert_eq!(played.world.lock().unwrap().snapshot_writes, 1, "settled: nothing more to write");
+}
+
+/// Another device's first upload comes up beside ours: seen when looking
+/// back, and both are in one snapshot by the end of the round.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_first_uploads_at_once_converge() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    let bravo = crate::build_full_snapshot(&vault_with(&["bravo"]), &SECRET).unwrap();
+    played.world.lock().unwrap().twin_after_write = Some(bravo);
+    let mine = vault_with(&["alpha"]);
+    round(&played, provider, &grant, &mine).await.unwrap();
+    assert_eq!(labels(&mine), vec!["alpha", "bravo"]);
+    assert_eq!(played.world.lock().unwrap().drive_snapshots().len(), 1);
+    let reader = vault_with(&[]);
+    round(&played, provider, &grant, &reader).await.unwrap();
+    assert_eq!(labels(&reader), vec!["alpha", "bravo"]);
+}
+
+/// A listing that does not show the new file yet is not taken for a lost
+/// write: the file would be made a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_takes_a_late_listing_for_what_it_is() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    played.world.lock().unwrap().listing_lags = true;
+    let mine = vault_with(&["alpha"]);
+    round(&played, provider, &grant, &mine).await.unwrap();
+    let w = played.world.lock().unwrap();
+    assert_eq!((w.drive_snapshots().len(), w.snapshot_writes), (1, 1));
+}
+
+/// A snapshot past the one-request limit goes up in pieces, as a new
+/// file and over one already there, and a write that comes in between
+/// the pieces is not replaced.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_sends_a_large_snapshot_in_pieces() {
+    let played = serve(Provider::GoogleDrive).await;
+    let client = http::Client::new(&app_for(Provider::GoogleDrive, &played.base)).unwrap();
+    let large = |seed: usize| -> Vec<u8> { (0..19 * 1024 * 1024 + 17).map(|i| ((i * 31 + seed) % 251) as u8).collect() };
+
+    let first = large(1);
+    let wrote = super::gdrive::write(&client, "at-0", FOLDER, first.clone(), "sig-1", &Version::Absent).await.unwrap();
+    assert_eq!(wrote, Wrote::Done);
+    assert!(played.world.lock().unwrap().pieces >= 3);
+    let there = super::gdrive::read(&client, "at-0", FOLDER).await.unwrap();
+    assert!(there.snapshot.as_deref() == Some(first.as_slice()), "the bytes arrive whole and in order");
+    assert_eq!(there.signature.as_deref(), Some("sig-1"));
+
+    let second = large(2);
+    let wrote = super::gdrive::write(&client, "at-0", FOLDER, second.clone(), "sig-2", &there.version).await.unwrap();
+    assert_eq!(wrote, Wrote::Done);
+    let again = super::gdrive::read(&client, "at-0", FOLDER).await.unwrap();
+    assert!(again.snapshot.as_deref() == Some(second.as_slice()));
+    assert_eq!(played.world.lock().unwrap().drive_snapshots().len(), 1, "written over, not beside");
+
+    // The version of the first read is long gone.
+    let wrote = super::gdrive::write(&client, "at-0", FOLDER, first, "sig-1", &there.version).await.unwrap();
+    assert_eq!(wrote, Wrote::Conflict);
+    assert!(played.world.lock().unwrap().current(&snapshot_in(FOLDER)) == second);
+
+    played.world.lock().unwrap().interfere = Some((snapshot_in(FOLDER), b"theirs".to_vec()));
+    let wrote = super::gdrive::write(&client, "at-0", FOLDER, large(3), "sig-3", &again.version).await.unwrap();
+    assert_eq!(wrote, Wrote::Conflict);
+    assert_eq!(played.world.lock().unwrap().current(&snapshot_in(FOLDER)), b"theirs", "the last piece was never sent");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn google_drive_refuses_a_wrong_passphrase() {
+    let provider = Provider::GoogleDrive;
+    let played = serve(provider).await;
+    let grant = fresh_grant();
+    let app = app_for(provider, &played.base);
+    let noop = |_: &str| Ok(());
+    let auth = Auth { app: &app, grant: &grant, save: &noop };
+    let target = Target { place: Place::AppFolder, folder: FOLDER.into() };
+    assert_eq!(opens(&target, &auth, &SECRET).await, Ok(None), "nothing there yet");
+    round(&played, provider, &grant, &vault_with(&["alpha"])).await.unwrap();
+    assert_eq!(opens(&target, &auth, &SECRET).await, Ok(Some(true)));
+    assert_eq!(opens(&target, &auth, &[8u8; 32]).await, Ok(Some(false)));
+
+    let stranger = vault_with(&["bravo"]);
+    let refused = sync_round(&target, &auth, Arc::clone(&stranger), [8u8; 32], "test-device").await.unwrap_err();
+    assert!(matches!(refused, CloudError::Sync(_)), "{refused:?}");
+    assert_eq!(played.world.lock().unwrap().snapshot_writes, 1, "nothing is written over a snapshot that did not open");
+}
+
+/// The sign-in asks for a lasting grant to the app's own files at a
+/// loopback address, and the secret shows in no printout.
+#[tokio::test]
+async fn google_drive_signs_in_through_the_browser() {
+    let app = app_for(Provider::GoogleDrive, "https://example.com");
+    assert!(!format!("{app:?}").contains("test-secret"));
+    assert_eq!(app.token_extra(), vec![("client_secret", "test-secret")]);
+    let pending = authorization_request(&app).unwrap().begin().await.unwrap();
+    let url = url::Url::parse(pending.url()).unwrap();
+    let get = |name: &str| url.query_pairs().find(|(n, _)| n == name).map(|(_, v)| v.into_owned()).unwrap_or_default();
+    assert_eq!(get("scope"), "https://www.googleapis.com/auth/drive.file");
+    assert_eq!((get("access_type").as_str(), get("prompt").as_str()), ("offline", "consent"));
+    let port = get("redirect_uri").strip_prefix("http://127.0.0.1:").map(str::parse::<u16>);
+    assert!(matches!(port, Some(Ok(_))), "{}", get("redirect_uri"));
+    assert!(!pending.url().contains("test-secret"));
 }
 
 /// An empty repository: its first commit goes through the contents API,
@@ -765,6 +1307,7 @@ async fn accounts_and_repositories_are_read() {
             Provider::OneDrive => "drive-1",
             Provider::Dropbox => "dbid:me",
             Provider::GitHub => "42",
+            Provider::GoogleDrive => "0042",
         };
         assert_eq!(account.id, expected);
     }

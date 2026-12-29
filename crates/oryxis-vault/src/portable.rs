@@ -412,6 +412,7 @@ pub(crate) fn is_portable_setting(key: &str) -> bool {
         "sync_onedrive_grant",
         "sync_dropbox_grant",
         "sync_github_grant",
+        "sync_gdrive_grant",
         // The sync-transport ENDPOINTS are per-device config, not vault
         // content, and the Git remote in particular can legitimately
         // carry inline credentials (`https://user:token@host/...`):
@@ -426,6 +427,7 @@ pub(crate) fn is_portable_setting(key: &str) -> bool {
         "sync_onedrive_account",
         "sync_dropbox_account",
         "sync_github_account",
+        "sync_gdrive_account",
         "sync_github_repo",
         "sync_cloud_folder",
         "sync_cloud_folder_place",

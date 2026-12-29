@@ -72,9 +72,7 @@ impl BrowserSignIn {
         let provider = self.app.provider;
         let pending = self.pending.lock().unwrap_or_else(|p| p.into_inner()).take();
         let pending = pending.ok_or_else(|| MobileError::Invalid("This sign-in is over. Start a new one.".into()))?;
-        let extra: Vec<(&str, &str)> =
-            self.app.client_secret.as_deref().map(|secret| ("client_secret", secret)).into_iter().collect();
-        let tokens = pending.finish_with(&self.shown, &extra).await.map_err(|e| describe_sign_in(provider, e))?;
+        let tokens = pending.finish(&self.shown).await.map_err(|e| describe_sign_in(provider, e))?;
         if tokens.refresh_token.is_none() && tokens.expires_in.is_some() {
             // It would back up for an hour and then stop.
             return Err(MobileError::Backup(format!(

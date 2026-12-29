@@ -281,7 +281,7 @@ impl VaultStore {
 }
 
 /// The settings row a cloud sync transport's grant is sealed in. Only
-/// the three transports that have one: anything else names no row.
+/// the four transports that have one: anything else names no row.
 fn cloud_grant_key(provider: &str) -> Result<&'static str, VaultError> {
     SYNC_CLOUD_GRANT_KEYS
         .iter()

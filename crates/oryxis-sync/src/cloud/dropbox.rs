@@ -29,6 +29,7 @@ pub(crate) fn authorization_request(app: &App) -> oryxis_oauth::AuthorizationReq
         authorize_url: app.endpoints.authorize.clone(),
         token_url: app.endpoints.token.clone(),
         client_id: app.client_id.clone(),
+        client_secret: app.client_secret.clone(),
         scope: Some(SCOPE.to_owned()),
         ports: oryxis_oauth::Ports::OneOf(PORTS),
         redirect_host: "localhost",
@@ -136,7 +137,7 @@ pub(crate) async fn read(client: &Client, bearer: &str, folder: &str) -> Result<
     let signature = download(client, bearer, &file_in(folder, SIGNATURE_NAME), MAX_SIGNATURE)
         .await?
         .map(|(_, bytes)| String::from_utf8_lossy(&bytes).trim().to_owned());
-    Ok(Remote { snapshot, signature, version })
+    Ok(Remote { snapshot, copies: Vec::new(), signature, version })
 }
 
 /// POST a JSON RPC call; its 409 summary is handed back for the caller

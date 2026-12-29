@@ -29,6 +29,7 @@ const CONFIGURED_KEYS: &[&str] = &[
     "sync_sftp_host_id",
     "sync_onedrive_account",
     "sync_dropbox_account",
+    "sync_gdrive_account",
     "sync_github_repo",
     "sync_signaling_url",
 ];

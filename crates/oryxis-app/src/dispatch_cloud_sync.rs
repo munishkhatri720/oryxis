@@ -32,6 +32,7 @@ pub(crate) fn account_key(provider: Provider) -> &'static str {
         Provider::OneDrive => "sync_onedrive_account",
         Provider::Dropbox => "sync_dropbox_account",
         Provider::GitHub => "sync_github_account",
+        Provider::GoogleDrive => "sync_gdrive_account",
     }
 }
 
@@ -313,7 +314,7 @@ impl Oryxis {
     /// folder, or GitHub's chosen repository (`None` until chosen).
     fn cloud_place(&self, provider: Provider) -> Option<Place> {
         match provider {
-            Provider::OneDrive | Provider::Dropbox => Some(Place::AppFolder),
+            Provider::OneDrive | Provider::Dropbox | Provider::GoogleDrive => Some(Place::AppFolder),
             Provider::GitHub => {
                 let repo = self.vaults.cur().sync.github.repo.trim().to_string();
                 (!repo.is_empty()).then_some(Place::Repository(repo))

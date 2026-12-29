@@ -707,6 +707,7 @@ fn settings_denylist_blocks_device_local_keys() {
         "sync_onedrive_account",
         "sync_dropbox_account",
         "sync_github_account",
+        "sync_gdrive_account",
         "sync_github_repo",
         "sync_cloud_folder",
         "sync_cloud_folder_place",
@@ -729,6 +730,7 @@ fn settings_denylist_blocks_device_local_keys() {
         "sync_onedrive_grant",
         "sync_dropbox_grant",
         "sync_github_grant",
+        "sync_gdrive_grant",
         "files_recent_folders",
     ] {
         assert!(

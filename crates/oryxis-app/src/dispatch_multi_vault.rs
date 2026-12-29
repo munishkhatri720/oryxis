@@ -995,6 +995,7 @@ mod tests {
             "sync_cloud_folder",
             "sync_cloud_folder_place",
             "sync_dropbox_account",
+            "sync_gdrive_account",
             "sync_onedrive_account",
             "sync_github_repo",
             "ai_api_key",

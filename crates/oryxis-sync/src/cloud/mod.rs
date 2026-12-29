@@ -1,6 +1,6 @@
 //! The snapshot in the person's own cloud account: a OneDrive or Dropbox
-//! app folder, or a GitHub repository they chose, each vault in a folder
-//! of its own there ([`Target::folder`]), so one account carries several
+//! app folder, the app's folder in Google Drive, or a GitHub repository
+//! they chose, each vault in a folder of its own there ([`Target::folder`]), so one account carries several
 //! vaults without their snapshots meeting.
 //!
 //! Nothing of Oryxis's sits in between. The person signs in with the
@@ -16,10 +16,13 @@
 //! vault re-seals to different bytes, and writing them every five minutes
 //! would bury GitHub's history and spend a OneDrive's version quota).
 //! Every write is a compare-and-swap against what was read: a eTag
-//! (OneDrive), a rev (Dropbox), a branch head (GitHub). Losing it means
-//! another device wrote first, so the round starts over on top of theirs.
+//! (OneDrive), a rev (Dropbox), a branch head (GitHub). Google Drive has
+//! none, so its module checks before and after the write and says what
+//! that leaves open. Losing it means another device wrote first, so the
+//! round starts over on top of theirs.
 
 mod dropbox;
+mod gdrive;
 mod github;
 mod http;
 mod onedrive;
@@ -161,10 +164,11 @@ pub enum Provider {
     OneDrive,
     Dropbox,
     GitHub,
+    GoogleDrive,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 3] = [Provider::OneDrive, Provider::Dropbox, Provider::GitHub];
+    pub const ALL: [Provider; 4] = [Provider::OneDrive, Provider::Dropbox, Provider::GitHub, Provider::GoogleDrive];
 
     /// The `sync_transport` value, and the stem of its settings keys.
     pub fn token(self) -> &'static str {
@@ -172,6 +176,7 @@ impl Provider {
             Provider::OneDrive => "onedrive",
             Provider::Dropbox => "dropbox",
             Provider::GitHub => "github",
+            Provider::GoogleDrive => "gdrive",
         }
     }
 
@@ -185,13 +190,14 @@ impl Provider {
             Provider::OneDrive => "OneDrive",
             Provider::Dropbox => "Dropbox",
             Provider::GitHub => "GitHub",
+            Provider::GoogleDrive => "Google Drive",
         }
     }
 
     /// How this provider signs a person in.
     pub fn sign_in_kind(self) -> SignInKind {
         match self {
-            Provider::OneDrive | Provider::Dropbox => SignInKind::Browser,
+            Provider::OneDrive | Provider::Dropbox | Provider::GoogleDrive => SignInKind::Browser,
             Provider::GitHub => SignInKind::DeviceCode,
         }
     }
@@ -216,8 +222,8 @@ pub struct Endpoints {
     pub device: String,
     /// The API root.
     pub api: String,
-    /// Dropbox's content root (downloads and uploads); the API root
-    /// elsewhere.
+    /// Dropbox's content root (downloads and uploads), Google Drive's
+    /// upload root; the API root elsewhere.
     pub content: String,
 }
 
@@ -246,13 +252,20 @@ impl Endpoints {
                 api: s("https://api.github.com"),
                 content: s("https://api.github.com"),
             },
+            Provider::GoogleDrive => Self {
+                authorize: s("https://accounts.google.com/o/oauth2/v2/auth"),
+                token: s("https://oauth2.googleapis.com/token"),
+                device: String::new(),
+                api: s("https://www.googleapis.com/drive/v3"),
+                content: s("https://www.googleapis.com/upload/drive/v3"),
+            },
         }
     }
 }
 
 /// The app registration a provider signs in as: Oryxis's own, public
 /// client ids (not secrets), baked into the build.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct App {
     pub provider: Provider,
     pub client_id: String,
@@ -264,7 +277,25 @@ pub struct App {
     pub endpoints: Endpoints,
 }
 
+impl fmt::Debug for App {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("App")
+            .field("provider", &self.provider)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field("slug", &self.slug)
+            .field("endpoints", &self.endpoints)
+            .finish()
+    }
+}
+
 impl App {
+    /// What this registration adds to every token request, the code
+    /// exchange's and the renewal's: its secret, when it has one.
+    pub fn token_extra(&self) -> Vec<(&str, &str)> {
+        self.client_secret.as_deref().map(|secret| ("client_secret", secret)).into_iter().collect()
+    }
+
     /// Oryxis's registration for `provider`, `None` when this build was
     /// made without one (a fork, a local build).
     pub fn oryxis(provider: Provider) -> Option<Self> {
@@ -272,6 +303,7 @@ impl App {
             Provider::OneDrive => (option_env!("ORYXIS_ONEDRIVE_CLIENT_ID"), None),
             Provider::Dropbox => (option_env!("ORYXIS_DROPBOX_APP_KEY"), None),
             Provider::GitHub => (option_env!("ORYXIS_GITHUB_CLIENT_ID"), option_env!("ORYXIS_GITHUB_APP_SLUG")),
+            Provider::GoogleDrive => (option_env!("ORYXIS_GDRIVE_CLIENT_ID"), None),
         };
         let client_id = client_id.map(str::trim).filter(|id| !id.is_empty())?;
         // GitHub without its slug could sign in but never send the person
@@ -280,7 +312,15 @@ impl App {
             Provider::GitHub => Some(slug.map(str::trim).filter(|s| !s.is_empty())?.to_owned()),
             _ => None,
         };
-        Some(Self { provider, client_id: client_id.to_owned(), client_secret: None, slug, endpoints: Endpoints::of(provider) })
+        // Google refuses a token request without the secret, so the id
+        // alone is no registration.
+        let client_secret = match provider {
+            Provider::GoogleDrive => {
+                Some(option_env!("ORYXIS_GDRIVE_CLIENT_SECRET").map(str::trim).filter(|s| !s.is_empty())?.to_owned())
+            }
+            _ => None,
+        };
+        Some(Self { provider, client_id: client_id.to_owned(), client_secret, slug, endpoints: Endpoints::of(provider) })
     }
 }
 
@@ -480,7 +520,7 @@ impl Auth<'_> {
         }
         let refresh = refresh.ok_or(CloudError::SignInAgain)?;
         let mut extra = refresh_extra(self.app.provider);
-        extra.extend(self.app.client_secret.as_deref().map(|secret| ("client_secret", secret)));
+        extra.extend(self.app.token_extra());
         let renewed = oryxis_oauth::token::refresh(&self.app.endpoints.token, &self.app.client_id, &refresh, &extra).await?;
         let rotated = renewed.refresh_token.as_ref().is_some_and(|new| new.as_str() != refresh.as_str());
         let access = renewed.access_token.clone();
@@ -554,8 +594,8 @@ impl Auth<'_> {
 
 /// One renewal at a time per provider (see [`Auth::bearer`]).
 fn renewing(provider: Provider) -> &'static tokio::sync::Mutex<()> {
-    static LOCKS: [tokio::sync::Mutex<()>; 3] =
-        [tokio::sync::Mutex::const_new(()), tokio::sync::Mutex::const_new(()), tokio::sync::Mutex::const_new(())];
+    static LOCKS: [tokio::sync::Mutex<()>; Provider::ALL.len()] =
+        [const { tokio::sync::Mutex::const_new(()) }; Provider::ALL.len()];
     &LOCKS[Provider::ALL.iter().position(|p| *p == provider).unwrap_or(0)]
 }
 
@@ -564,14 +604,15 @@ fn refresh_extra(provider: Provider) -> Vec<(&'static str, &'static str)> {
     match provider {
         // Microsoft's v2 endpoint asks the scopes again on a refresh.
         Provider::OneDrive => vec![("scope", onedrive::SCOPE)],
-        Provider::Dropbox | Provider::GitHub => Vec::new(),
+        Provider::Dropbox | Provider::GitHub | Provider::GoogleDrive => Vec::new(),
     }
 }
 
 /// The account's space a vault's folder lives in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
-    /// The account's app folder (OneDrive, Dropbox).
+    /// The account's app folder (OneDrive, Dropbox), or the app's own
+    /// folder in My Drive (Google Drive).
     AppFolder,
     /// A repository, `owner/name` (GitHub).
     Repository(String),
@@ -593,6 +634,7 @@ enum Backend<'a> {
     OneDrive,
     Dropbox,
     GitHub(&'a str),
+    GoogleDrive,
 }
 
 impl<'a> Backend<'a> {
@@ -600,6 +642,7 @@ impl<'a> Backend<'a> {
         match (provider, place) {
             (Provider::OneDrive, Place::AppFolder) => Ok(Backend::OneDrive),
             (Provider::Dropbox, Place::AppFolder) => Ok(Backend::Dropbox),
+            (Provider::GoogleDrive, Place::AppFolder) => Ok(Backend::GoogleDrive),
             (Provider::GitHub, Place::Repository(repo)) => {
                 github::check_repo_name(repo)?;
                 Ok(Backend::GitHub(repo))
@@ -618,6 +661,9 @@ fn file_in(folder: &str, name: &str) -> String {
 /// What a read found.
 pub(crate) struct Remote {
     pub snapshot: Option<Vec<u8>>,
+    /// Further snapshots of the same vault, to be merged as well: Google
+    /// Drive allows several files of one name. Empty elsewhere.
+    pub copies: Vec<Vec<u8>>,
     pub signature: Option<String>,
     pub version: Version,
 }
@@ -627,7 +673,8 @@ pub(crate) struct Remote {
 pub(crate) enum Version {
     /// Nothing there yet: the write may only CREATE.
     Absent,
-    /// The eTag, rev or branch head the read saw.
+    /// The eTag, rev, branch head or (Google Drive) files and revisions
+    /// the read saw.
     Tag(String),
 }
 
@@ -648,6 +695,7 @@ async fn read(backend: Backend<'_>, folder: &str, client: &http::Client, auth: &
             Backend::OneDrive => onedrive::read(client, &bearer, folder).await,
             Backend::Dropbox => dropbox::read(client, &bearer, folder).await,
             Backend::GitHub(repo) => github::read(client, &bearer, repo, folder).await,
+            Backend::GoogleDrive => gdrive::read(client, &bearer, folder).await,
         }
     })
     .await
@@ -661,7 +709,13 @@ pub async fn opens(target: &Target, auth: &Auth<'_>, secret: &[u8; 32]) -> Resul
     check_folder(&target.folder)?;
     let client = http::Client::new(auth.app)?;
     let remote = read(backend, &target.folder, &client, auth).await?;
-    remote.snapshot.map(|blob| crate::snapshot_opens(&blob, secret).map_err(|e| CloudError::Sync(e.to_string()))).transpose()
+    let mut opened = None;
+    // Every copy: a round merges them all, so one it cannot open stops it.
+    for blob in remote.snapshot.iter().chain(&remote.copies) {
+        let opens = crate::snapshot_opens(blob, secret).map_err(|e| CloudError::Sync(e.to_string()))?;
+        opened = Some(opens && opened.unwrap_or(true));
+    }
+    Ok(opened)
 }
 
 /// One round: read, merge, and write back under a precondition when
@@ -686,11 +740,15 @@ pub async fn sync_round(
 
         let handle = Arc::clone(&vault);
         let blob = remote.snapshot.clone();
+        let copies = remote.copies;
         let (pulled, signature, complete) = tokio::task::spawn_blocking(move || {
-            let pulled = match &blob {
+            let mut pulled = match &blob {
                 Some(blob) => crate::merge_snapshot(&handle, blob, &secret).map_err(|e| CloudError::Sync(e.to_string()))?,
                 None => 0,
             };
+            for copy in &copies {
+                pulled += crate::merge_snapshot(&handle, copy, &secret).map_err(|e| CloudError::Sync(e.to_string()))?;
+            }
             let signature = crate::vault_signature(&handle).map_err(|e| CloudError::Sync(e.to_string()))?;
             // The signature is blind to a snapshot written without its
             // passwords and keys; that one is replaced all the same.
@@ -723,6 +781,7 @@ pub async fn sync_round(
                         Backend::OneDrive => onedrive::write(client, &bearer, folder, rebuilt, signature, version).await,
                         Backend::Dropbox => dropbox::write(client, &bearer, folder, rebuilt, signature, version).await,
                         Backend::GitHub(repo) => github::write(client, &bearer, github::InRepo { repo, folder }, rebuilt, signature, version, device).await,
+                        Backend::GoogleDrive => gdrive::write(client, &bearer, folder, rebuilt, signature, version).await,
                     }
                 }
             })
@@ -750,6 +809,7 @@ pub async fn account(app: &App, bearer: &str, id_token: Option<&str>) -> Result<
         Provider::OneDrive => onedrive::account(&client, bearer, id_token).await,
         Provider::Dropbox => dropbox::account(&client, bearer).await,
         Provider::GitHub => github::account(&client, bearer).await,
+        Provider::GoogleDrive => gdrive::account(&client, bearer).await,
     }
 }
 
@@ -796,6 +856,7 @@ pub async fn folders(place: &Place, auth: &Auth<'_>) -> Result<Vec<String>, Clou
                     Backend::OneDrive => onedrive::folders(client, &bearer).await,
                     Backend::Dropbox => dropbox::folders(client, &bearer).await,
                     Backend::GitHub(repo) => github::folders(client, &bearer, repo).await,
+                    Backend::GoogleDrive => gdrive::folders(client, &bearer).await,
                 }
             }
         })
@@ -807,7 +868,9 @@ pub async fn folders(place: &Place, auth: &Auth<'_>) -> Result<Vec<String>, Clou
 }
 
 /// Give the grant back to the provider when it offers a way to
-/// (Dropbox). Best effort: the device forgets it either way.
+/// (Dropbox). Best effort: the device forgets it either way. Google's
+/// revocation is left alone: it takes the app's whole access to the
+/// account, and with it every other device's sign-in.
 pub async fn revoke(app: &App, grant: &SharedGrant) {
     if app.provider != Provider::Dropbox {
         return;
@@ -819,11 +882,13 @@ pub async fn revoke(app: &App, grant: &SharedGrant) {
     dropbox::revoke(&client, &bearer).await;
 }
 
-/// The browser sign-in's request for `app` (OneDrive, Dropbox).
+/// The browser sign-in's request for `app` (OneDrive, Dropbox, Google
+/// Drive).
 pub fn authorization_request(app: &App) -> Option<oryxis_oauth::AuthorizationRequest> {
     match app.provider {
         Provider::OneDrive => Some(onedrive::authorization_request(app)),
         Provider::Dropbox => Some(dropbox::authorization_request(app)),
+        Provider::GoogleDrive => Some(gdrive::authorization_request(app)),
         Provider::GitHub => None,
     }
 }

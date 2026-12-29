@@ -76,13 +76,15 @@ pub(crate) struct SyncState {
     /// in-flight round's progress + last outcome.
     pub(crate) folder: FolderSyncForm,
     pub(crate) webdav: WebdavSyncForm,
-    /// The cloud transports (OneDrive, Dropbox, GitHub): the account
+    /// The cloud transports (OneDrive, Dropbox, GitHub, Google
+    /// Drive): the account
     /// each signed in to on this device, its grant, a sign-in under way,
     /// and the round's progress. One form per provider, so switching
     /// transports keeps each account.
     pub(crate) onedrive: CloudSyncForm,
     pub(crate) dropbox: CloudSyncForm,
     pub(crate) github: CloudSyncForm,
+    pub(crate) gdrive: CloudSyncForm,
     /// The vault's own folder in a cloud transport's app folder or
     /// repository (`oryxis_sync::cloud::Target::folder`): what the field
     /// shows, the stored choice, a draft being typed, or a suggestion
@@ -361,6 +363,7 @@ impl SyncState {
             Provider::OneDrive => &self.onedrive,
             Provider::Dropbox => &self.dropbox,
             Provider::GitHub => &self.github,
+            Provider::GoogleDrive => &self.gdrive,
         }
     }
 
@@ -370,6 +373,7 @@ impl SyncState {
             Provider::OneDrive => &mut self.onedrive,
             Provider::Dropbox => &mut self.dropbox,
             Provider::GitHub => &mut self.github,
+            Provider::GoogleDrive => &mut self.gdrive,
         }
     }
 }
@@ -505,6 +509,7 @@ impl Default for SyncState {
             onedrive: CloudSyncForm::default(),
             dropbox: CloudSyncForm::default(),
             github: CloudSyncForm::default(),
+            gdrive: CloudSyncForm::default(),
             cloud_folder: String::new(),
             cloud_folder_saved: false,
             cloud_folder_place: String::new(),

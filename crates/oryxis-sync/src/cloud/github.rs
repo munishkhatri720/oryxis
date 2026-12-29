@@ -158,7 +158,7 @@ async fn file_at(client: &Client, bearer: &str, repo: &str, name: &str, commit: 
 pub(crate) async fn read(client: &Client, bearer: &str, repo: &str, folder: &str) -> Result<Remote, CloudError> {
     let branch = default_branch(client, bearer, repo).await?;
     let Some(commit) = head(client, bearer, repo, &branch).await? else {
-        return Ok(Remote { snapshot: None, signature: None, version: Version::Absent });
+        return Ok(Remote { snapshot: None, copies: Vec::new(), signature: None, version: Version::Absent });
     };
     let snapshot = file_at(client, bearer, repo, &file_in(folder, SNAPSHOT_NAME), &commit, MAX_SNAPSHOT).await?;
     let signature = file_at(client, bearer, repo, &file_in(folder, SIGNATURE_NAME), &commit, MAX_SIGNATURE)
@@ -166,7 +166,7 @@ pub(crate) async fn read(client: &Client, bearer: &str, repo: &str, folder: &str
         .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned());
     // The version is the HEAD, not the file: the branch move below is
     // what is compared, and it covers both files at once.
-    Ok(Remote { snapshot, signature, version: Version::Tag(commit) })
+    Ok(Remote { snapshot, copies: Vec::new(), signature, version: Version::Tag(commit) })
 }
 
 /// A vault's folder in a repository.

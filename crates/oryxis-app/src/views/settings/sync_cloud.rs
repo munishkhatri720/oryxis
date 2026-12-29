@@ -294,6 +294,9 @@ impl Oryxis {
         let place = match provider {
             Provider::GitHub => t("cloud_sync_folder_where_repo").replace("{repo}", &form.repo),
             Provider::OneDrive | Provider::Dropbox => t("cloud_sync_folder_where_app").to_string(),
+            // A path alone, with nothing to translate: the sentence above
+            // names an "Apps" folder Google Drive does not have.
+            Provider::GoogleDrive => "Google Drive › Oryxis › {folder}".to_string(),
         };
         slot = slot
             .push(Space::new().height(6).boxed())
@@ -355,11 +358,15 @@ impl Oryxis {
         let c = OryxisColors::t();
         let form = self.vaults.cur().sync.cloud(provider);
         let desc = match provider {
-            Provider::OneDrive => "cloud_sync_desc_onedrive",
-            Provider::Dropbox => "cloud_sync_desc_dropbox",
-            Provider::GitHub => "cloud_sync_desc_github",
+            Provider::OneDrive => Some("cloud_sync_desc_onedrive"),
+            Provider::Dropbox => Some("cloud_sync_desc_dropbox"),
+            Provider::GitHub => Some("cloud_sync_desc_github"),
+            Provider::GoogleDrive => None,
         };
-        let mut col = column![text(t(desc)).size(11).color(c.text_muted), Space::new().height(10)];
+        let mut col = column![];
+        if let Some(desc) = desc {
+            col = col.push(text(t(desc)).size(11).color(c.text_muted).boxed()).push(Space::new().height(10).boxed());
+        }
         col = col
             .push(self.cloud_account_slot(provider))
             .push(self.github_repo_slot(provider))
@@ -368,6 +375,7 @@ impl Oryxis {
             Provider::OneDrive => "sync-onedrive-passphrase",
             Provider::Dropbox => "sync-dropbox-passphrase",
             Provider::GitHub => "sync-github-passphrase",
+            Provider::GoogleDrive => "sync-gdrive-passphrase",
         };
         col = col
             .push(text(t("sftp_sync_passphrase")).size(12).color(c.text_secondary).boxed())
@@ -397,10 +405,15 @@ impl Oryxis {
             }
         }
         let note = match provider {
-            Provider::GitHub => "github_sync_note",
-            Provider::OneDrive | Provider::Dropbox => "cloud_sync_note",
+            Provider::GitHub => Some("github_sync_note"),
+            Provider::OneDrive | Provider::Dropbox => Some("cloud_sync_note"),
+            // Google Drive cannot promise what that note says of two
+            // devices writing at once (`cloud/gdrive.rs`).
+            Provider::GoogleDrive => None,
         };
-        col = col.push(Space::new().height(10).boxed()).push(text(t(note)).size(10).color(c.text_muted).boxed());
+        if let Some(note) = note {
+            col = col.push(Space::new().height(10).boxed()).push(text(t(note)).size(10).color(c.text_muted).boxed());
+        }
         col.boxed()
     }
 }

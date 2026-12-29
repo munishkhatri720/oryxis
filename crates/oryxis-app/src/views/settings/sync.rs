@@ -378,6 +378,9 @@ impl Oryxis {
                 ("dropbox", "sync_transport_dropbox", "sync_transport_sub_app_folder", Mark::Brand("dropbox")),
                 ("onedrive", "sync_transport_onedrive", "sync_transport_sub_app_folder", Mark::Glyph(Glyph::Cloud)),
                 ("github", "sync_transport_github", "sync_transport_sub_github", Mark::Brand("github")),
+                // Shown only by a build that carries Google's ids
+                // (`transport_offered`). Its name is a brand, not a key.
+                ("gdrive", "Google Drive", "sync_transport_sub_app_folder", Mark::Glyph(Glyph::Cloud)),
             ],
         ),
         (
@@ -397,15 +400,27 @@ impl Oryxis {
         ),
     ];
 
-    /// Cards per row. CHOSEN: the largest group's size, so a group is one
-    /// row and every card has the same width.
+    /// Cards per row. CHOSEN: the size of the groups every build shows, so
+    /// a group is one row and every card has the same width; a build with
+    /// Google Drive starts a second row.
     const TRANSPORT_COLUMNS: usize = 3;
+
+    /// Whether the picker shows a transport: all of them, except Google
+    /// Drive in a build made without its ids. A vault already set to it
+    /// still shows it, and its card says the build lacks it.
+    fn transport_offered(&self, token: &str) -> bool {
+        use oryxis_sync::cloud::{App, Provider};
+        token != Provider::GoogleDrive.token()
+            || App::oryxis(Provider::GoogleDrive).is_some()
+            || self.vaults.cur().sync.transport == token
+    }
 
     /// One transport's card: its mark, name and one line, the chosen one
     /// outlined in the accent. A Settings row of its own (Enter picks).
     fn transport_tile<'a>(&self, card: &'a TransportCard, chosen: bool) -> Element<'a, Message> {
         let c = OryxisColors::t();
         let (token, name_key, line_key, mark) = *card;
+        let name = if token == oryxis_sync::cloud::Provider::GoogleDrive.token() { name_key } else { t(name_key) };
         let glyph = match mark {
             Mark::Brand(id) => match crate::os_icon::service_icon(id, c.text_primary) {
                 Some((icon, color)) => icon.view(18.0, color),
@@ -425,7 +440,7 @@ impl Oryxis {
                 ..Default::default()
             });
         let words = column![
-            text(t(name_key)).size(13).color(c.text_primary),
+            text(name).size(13).color(c.text_primary),
             Space::new().height(2),
             text(t(line_key)).size(11).color(c.text_muted),
         ]
@@ -463,7 +478,7 @@ impl Oryxis {
                     ..Default::default()
                 }
             });
-        self.settings_nav_slot_labeled(t(name_key), crate::keynav::RowAction::activate(msg), 8.0, tile.boxed())
+        self.settings_nav_slot_labeled(name, crate::keynav::RowAction::activate(msg), 8.0, tile.boxed())
     }
 
     /// The transport the cards show as chosen: the vault's, or P2P for a
@@ -484,16 +499,7 @@ impl Oryxis {
             if i > 0 {
                 transport_col = transport_col.push(Space::new().height(12).boxed());
             }
-            let mut row: Vec<Element<'_, Message>> = Vec::new();
-            for slot in 0..Self::TRANSPORT_COLUMNS {
-                if slot > 0 {
-                    row.push(Space::new().width(8).boxed());
-                }
-                row.push(match cards.get(slot) {
-                    Some(card) => container(self.transport_tile(card, card.0 == chosen)).width(Length::FillPortion(1)).boxed(),
-                    None => Space::new().width(Length::FillPortion(1)).boxed(),
-                });
-            }
+            let offered: Vec<&TransportCard> = cards.iter().filter(|card| self.transport_offered(card.0)).collect();
             transport_col = transport_col.push(text(t(group_key)).size(11).color(c.text_secondary).boxed());
             if hints {
                 let hint = match *group_key {
@@ -503,7 +509,19 @@ impl Oryxis {
                 };
                 transport_col = transport_col.push(text(t(hint)).size(11).color(c.text_muted).boxed());
             }
-            transport_col = transport_col.push(Space::new().height(6).boxed()).push(dir_row(row).boxed());
+            for cards in offered.chunks(Self::TRANSPORT_COLUMNS) {
+                let mut row: Vec<Element<'_, Message>> = Vec::new();
+                for slot in 0..Self::TRANSPORT_COLUMNS {
+                    if slot > 0 {
+                        row.push(Space::new().width(8).boxed());
+                    }
+                    row.push(match cards.get(slot) {
+                        Some(card) => container(self.transport_tile(card, card.0 == chosen)).width(Length::FillPortion(1)).boxed(),
+                        None => Space::new().width(Length::FillPortion(1)).boxed(),
+                    });
+                }
+                transport_col = transport_col.push(Space::new().height(6).boxed()).push(dir_row(row).boxed());
+            }
         }
         transport_col
     }

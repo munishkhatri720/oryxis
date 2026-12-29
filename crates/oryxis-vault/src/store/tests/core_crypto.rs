@@ -103,6 +103,7 @@ fn every_encrypted_field_survives_master_password_change() {
     vault.set_sync_cloud_grant("onedrive", r#"{"refresh_token":"ms-rt"}"#).unwrap();
     vault.set_sync_cloud_grant("dropbox", r#"{"refresh_token":"db-rt"}"#).unwrap();
     vault.set_sync_cloud_grant("github", r#"{"refresh_token":"ghr-rt"}"#).unwrap();
+    vault.set_sync_cloud_grant("gdrive", r#"{"refresh_token":"gd-rt"}"#).unwrap();
     vault
         .set_files_recent_folders(r#"["/srv/logs","/home/me"]"#)
         .unwrap();
@@ -151,6 +152,7 @@ fn every_encrypted_field_survives_master_password_change() {
         ("onedrive", r#"{"refresh_token":"ms-rt"}"#),
         ("dropbox", r#"{"refresh_token":"db-rt"}"#),
         ("github", r#"{"refresh_token":"ghr-rt"}"#),
+        ("gdrive", r#"{"refresh_token":"gd-rt"}"#),
     ] {
         assert_eq!(vault.get_sync_cloud_grant(provider).unwrap().as_deref(), Some(grant), "{provider}");
     }
@@ -161,7 +163,7 @@ fn every_encrypted_field_survives_master_password_change() {
 }
 
 /// A cloud transport's grant is sealed (never in clear in the settings
-/// table), cleared by an empty value, and only the three transports that
+/// table), cleared by an empty value, and only the four transports that
 /// have one name a row.
 #[test]
 fn a_cloud_sync_grant_is_sealed_and_named_by_its_transport() {

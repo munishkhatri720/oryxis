@@ -10,13 +10,17 @@ use crate::pkce::{Pkce, random_token};
 use crate::{Error, SIGN_IN_TIMEOUT, Tokens, token};
 
 /// What a provider's authorization request is made of.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthorizationRequest {
     /// The provider's authorization endpoint.
     pub authorize_url: String,
     /// The token endpoint the code is traded at.
     pub token_url: String,
     pub client_id: String,
+    /// Sent with the code when the provider hands an installed app one
+    /// and wants it back (Google), though such an app cannot keep it
+    /// (RFC 8252 8.5). Never part of the address the browser opens.
+    pub client_secret: Option<String>,
     /// Space separated, `None` when the provider takes the app's
     /// registered permissions instead (Dropbox's scoped apps take both).
     pub scope: Option<String>,
@@ -32,6 +36,17 @@ pub struct AuthorizationRequest {
     /// Provider parameters beyond the standard (`prompt`,
     /// `token_access_type`, ...).
     pub extra: Vec<(&'static str, String)>,
+}
+
+impl fmt::Debug for AuthorizationRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthorizationRequest")
+            .field("authorize_url", &self.authorize_url)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &self.client_secret.as_ref().map(|_| "<redacted>"))
+            .field("scope", &self.scope)
+            .finish_non_exhaustive()
+    }
 }
 
 impl AuthorizationRequest {
@@ -68,6 +83,7 @@ impl AuthorizationRequest {
             redirect_uri,
             token_url: self.token_url.clone(),
             client_id: self.client_id.trim().to_owned(),
+            client_secret: self.client_secret.clone(),
         })
     }
 }
@@ -83,6 +99,7 @@ pub struct PendingSignIn {
     redirect_uri: String,
     token_url: String,
     client_id: String,
+    client_secret: Option<String>,
 }
 
 impl fmt::Debug for PendingSignIn {
@@ -100,17 +117,12 @@ impl PendingSignIn {
     /// Wait for the browser's answer (at most [`SIGN_IN_TIMEOUT`]) and
     /// trade its code at the token endpoint.
     pub async fn finish(self, page: &Page) -> Result<Tokens, Error> {
-        self.finish_with(page, &[]).await
-    }
-
-    /// [`Self::finish`] with what a provider wants in the token request
-    /// beyond the standard (Google: the client secret).
-    pub async fn finish_with(self, page: &Page, extra: &[(&str, &str)]) -> Result<Tokens, Error> {
         let code = tokio::time::timeout(SIGN_IN_TIMEOUT, self.loopback.wait_for_code(&self.state, page))
             .await
             .map_err(|_| Error::TimedOut)??;
         drop(self.loopback);
-        token::exchange_code(&self.token_url, &self.client_id, &code, Some(&self.redirect_uri), &self.verifier, extra)
+        let extra: Vec<_> = self.client_secret.as_deref().map(|secret| ("client_secret", secret)).into_iter().collect();
+        token::exchange_code(&self.token_url, &self.client_id, &code, Some(&self.redirect_uri), &self.verifier, &extra)
             .await
     }
 }
@@ -124,6 +136,7 @@ mod tests {
             authorize_url: "https://login.example.com/authorize".into(),
             token_url: "https://login.example.com/token".into(),
             client_id: " app-id ".into(),
+            client_secret: Some("shh-secret".into()),
             scope: Some("files offline_access".into()),
             ports,
             redirect_host: "localhost",
@@ -149,6 +162,9 @@ mod tests {
         );
         // The verifier never leaves this process.
         assert!(!pending.url().contains(pending.verifier.as_str()));
+        // Nor does the secret go to the browser, or into a printout.
+        assert!(!pending.url().contains("shh-secret"));
+        assert!(!format!("{:?} {pending:?}", request(Ports::Any)).contains("shh-secret"));
     }
 
     #[tokio::test]
