@@ -412,6 +412,59 @@ pub(super) fn relay_secret(
     })
 }
 
+/// How long each greeting waits for its answer. Longer each time, for a
+/// relay that is slow to hand frames on.
+const RELAY_HELLO_WAITS: [std::time::Duration; 3] =
+    [std::time::Duration::from_secs(10), std::time::Duration::from_secs(20), std::time::Duration::from_secs(30)];
+
+/// Greet the peer and wait until it proves who it is: the transcript both
+/// sides signed. What is no answer to this greeting is left over from an
+/// earlier one and passed over.
+async fn greet_over_relay(
+    transport: &mut transport::SessionTransport,
+    identity: &DeviceIdentity,
+    peer_id: &Uuid,
+    peer_pubkey: &[u8],
+    event_tx: &mpsc::UnboundedSender<SyncEvent>,
+) -> Result<[u8; 32], SyncError> {
+    let client_nonce = crypto::random_relay_nonce();
+    transport
+        .send(&SyncMessage::RelayHello {
+            device_id: identity.device_id,
+            protocol_version: PROTOCOL_VERSION,
+            client_nonce,
+        })
+        .await?;
+    loop {
+        let SyncMessage::RelayHelloAck { device_id, protocol_version, server_nonce, server_signature } =
+            transport.recv().await?
+        else {
+            continue;
+        };
+        if device_id != *peer_id {
+            return Err(SyncError::Protocol(format!(
+                "RelayHelloAck device_id mismatch: expected {peer_id}, got {device_id}"
+            )));
+        }
+        if protocol_version != PROTOCOL_VERSION {
+            let _ = event_tx.send(SyncEvent::VersionMismatch {
+                peer_id: *peer_id,
+                peer_version: protocol_version,
+                local_version: PROTOCOL_VERSION,
+            });
+            return Err(SyncError::Protocol(format!(
+                "RelayHelloAck version mismatch: peer v{protocol_version}, local v{PROTOCOL_VERSION}"
+            )));
+        }
+        let transcript =
+            crypto::relay_handshake_transcript(&identity.device_id, peer_id, &client_nonce, &server_nonce);
+        match crypto::verify_relay_handshake(peer_pubkey, &transcript, &server_signature) {
+            Ok(()) => return Ok(transcript),
+            Err(e) => tracing::warn!("relay: passing over a RelayHelloAck from {peer_id} that did not verify: {e}"),
+        }
+    }
+}
+
 /// Client side of a relay-based sync session: open a route to the peer
 /// (`RelayRoutes`), run a three-step Ed25519 handshake
 /// (`RelayHello` / `RelayHelloAck` / `RelayAuth`) over the relay so the
@@ -434,55 +487,21 @@ async fn sync_with_peer_via_relay(
     )?;
     let (mut transport, _opened) = relay_routes.open(client, *peer_id, identity.device_id, Purpose::Sync).await;
 
-    let client_nonce = crypto::random_relay_nonce();
-    transport
-        .send(&SyncMessage::RelayHello {
-            device_id: identity.device_id,
-            protocol_version: PROTOCOL_VERSION,
-            client_nonce,
-        })
-        .await?;
-
-    let ack = transport.recv().await?;
-    let SyncMessage::RelayHelloAck {
-        device_id: ack_device_id,
-        protocol_version,
-        server_nonce,
-        server_signature,
-    } = ack
-    else {
-        return Err(SyncError::Protocol("Expected RelayHelloAck".into()));
-    };
-    if ack_device_id != *peer_id {
-        return Err(SyncError::Protocol(format!(
-            "RelayHelloAck device_id mismatch: expected {peer_id}, got {ack_device_id}"
-        )));
-    }
-    if protocol_version != PROTOCOL_VERSION {
-        let _ = event_tx.send(SyncEvent::VersionMismatch {
-            peer_id: *peer_id,
-            peer_version: protocol_version,
-            local_version: PROTOCOL_VERSION,
-        });
-        return Err(SyncError::Protocol(format!(
-            "RelayHelloAck version mismatch: peer v{protocol_version}, local v{PROTOCOL_VERSION}"
-        )));
-    }
     let peer_pubkey = active_peer_pubkey(vault, peer_id)?
         .ok_or_else(|| SyncError::PeerNotFound(peer_id.to_string()))?;
     let shared_secret = relay_secret(vault, peer_id)?;
-    let transcript = crypto::relay_handshake_transcript(
-        &identity.device_id,
-        peer_id,
-        &client_nonce,
-        &server_nonce,
-    );
-    crypto::verify_relay_handshake(&peer_pubkey, &transcript, &server_signature)
-        .map_err(|e| {
-            SyncError::PairingFailed(format!(
-                "RelayHelloAck signature from {peer_id} did not verify: {e}"
-            ))
-        })?;
+    // A frame can get lost: the relay hands it to a poll that has just been
+    // given up. Greeting again starts the peer's side over.
+    let mut greeted = Err(SyncError::Timeout);
+    for wait in RELAY_HELLO_WAITS {
+        greeted = tokio::time::timeout(wait, greet_over_relay(&mut transport, identity, peer_id, &peer_pubkey, event_tx))
+            .await
+            .unwrap_or(Err(SyncError::Timeout));
+        if !matches!(greeted, Err(SyncError::Timeout)) {
+            break;
+        }
+    }
+    let transcript = greeted?;
     let client_sig =
         crypto::sign_relay_handshake(&identity.signing_key, &transcript);
     transport

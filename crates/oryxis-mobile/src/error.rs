@@ -20,8 +20,8 @@ pub enum MobileError {
     WrongKeyPassphrase,
     #[error("The passphrase does not open this backup")]
     WrongPassphrase,
-    #[error("No connection to the internet, or GitHub is down")]
-    Offline,
+    #[error("GitHub cannot be reached. Check your internet connection. ({0})")]
+    Offline(String),
     #[error("Not found: {0}")]
     NotFound(String),
     #[error("{0}")]

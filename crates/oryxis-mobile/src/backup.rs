@@ -100,7 +100,7 @@ fn describe(error: CloudError) -> MobileError {
         CloudError::SignInAgain | CloudError::Unauthorized => {
             "GitHub does not accept the token. It may have expired: connect again with a new one.".into()
         }
-        CloudError::Network(_) => return MobileError::Offline,
+        CloudError::Network(cause) => return MobileError::Offline(cause),
         CloudError::NoAccess => {
             "The token does not reach this repository, or may not write to it. \
              It needs the permission Contents: Read and write."
@@ -395,7 +395,7 @@ fn note(store: &VaultStore, result: Result<(), MobileError>) -> Result<(), Mobil
             store.set_setting(LAST_SUCCESS, &chrono::Utc::now().timestamp_millis().to_string())?;
             store.set_setting(LAST_ERROR, "")?;
         }
-        Err(MobileError::Offline) => {}
+        Err(MobileError::Offline(_)) => {}
         Err(e) => store.set_setting(LAST_ERROR, &e.to_string())?,
     }
     Ok(())

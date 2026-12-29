@@ -264,6 +264,23 @@ async fn two_running_engines_pair_and_sync() {
     panic!("a has {:?}, b has {:?}", labels(&a), labels(&b));
 }
 
+/// An answer that gets lost on its way costs a second greeting, not the
+/// sync.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_answer_is_asked_for_again() {
+    let lost = std::sync::atomic::AtomicBool::new(false);
+    let url = relay(move |msg| match msg {
+        SyncMessage::RelayHelloAck { .. } if !lost.swap(true, std::sync::atomic::Ordering::Relaxed) => vec![],
+        msg => vec![msg],
+    })
+    .await;
+    let (a, mut b) = paired(&url);
+    b.vault.lock().unwrap().save_connection(&Connection::new("from b", "10.0.0.1"), None).unwrap();
+    a.handle().sync_now().await.unwrap();
+    assert_eq!(labels(&a), ["from b"]);
+    b.stop();
+}
+
 /// Pairing itself over the relay, with and without the right code.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pairing_over_the_relay_takes_the_code() {

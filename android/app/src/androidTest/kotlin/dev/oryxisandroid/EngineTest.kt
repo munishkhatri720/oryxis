@@ -48,8 +48,15 @@ class EngineTest {
      *  accepted, by Android's own check. */
     @Test
     fun theEngineReachesGitHub() {
-        assertThrows(MobileException.Backup::class.java) {
-            runBlocking { BackupAccount.github("github_pat_made_up", "") }
+        // An emulator that has just started is not online yet.
+        val deadline = System.nanoTime() + 90_000_000_000
+        while (true) {
+            val refusal = assertThrows(MobileException::class.java) {
+                runBlocking { BackupAccount.github("github_pat_made_up", "") }
+            }
+            if (refusal is MobileException.Backup) return
+            if (System.nanoTime() > deadline) throw AssertionError(refusal.message, refusal)
+            Thread.sleep(3000)
         }
     }
 }

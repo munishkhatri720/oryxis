@@ -48,7 +48,14 @@ impl Client {
 /// A `reqwest` failure: unreachable or timed out is the network's.
 pub(crate) fn transport(e: reqwest::Error) -> CloudError {
     if e.is_connect() || e.is_timeout() || e.is_request() {
-        CloudError::Network(e.to_string())
+        // The outermost error says only that sending failed.
+        let mut text = e.to_string();
+        let mut cause = std::error::Error::source(&e);
+        while let Some(e) = cause {
+            text = format!("{text}: {e}");
+            cause = e.source();
+        }
+        CloudError::Network(text)
     } else {
         CloudError::Service(e.to_string())
     }

@@ -73,4 +73,4 @@ jobs:
           api-level: 34
           arch: x86_64
           working-directory: android
-          script: ./gradlew connectedDebugAndroidTest
+          script: ./gradlew connectedDebugAndroidTest || { adb logcat -d | grep -iE 'rustls|System.err|TestRunner' | tail -100; exit 1; }

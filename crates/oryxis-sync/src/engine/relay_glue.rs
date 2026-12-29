@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender, WeakUnboundedSender};
 use uuid::Uuid;
 
+use crate::error::SyncError;
 use crate::{crypto, pake};
 use crate::protocol::{SyncMessage, PROTOCOL_VERSION};
 use crate::relay_seal::{End, RelaySeal};
@@ -17,6 +18,9 @@ use crate::transport;
 
 use super::session::{handle_sync_session, relay_secret, Route};
 use super::{pairing, SyncEvent};
+
+/// How long a peer that greeted has to prove who it is.
+const RELAY_AUTH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The sessions this device opened over the relay, by peer, so that the
 /// inbox listener hands them their answers.
@@ -295,7 +299,11 @@ pub(super) async fn run_relay_inbound_session(
                 );
                 return;
             }
-            let auth_msg = match transport.recv().await {
+            // A greeting can have waited at the relay since its sender gave
+            // up. Nothing answers then, and this device's own sync with the
+            // peer waits for this one to end.
+            let auth = tokio::time::timeout(RELAY_AUTH_WAIT, transport.recv());
+            let auth_msg = match auth.await.unwrap_or(Err(SyncError::Timeout)) {
                 Ok(m) => m,
                 Err(e) => {
                     tracing::warn!(
