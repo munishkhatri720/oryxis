@@ -1,7 +1,8 @@
 // From rustls-platform-verifier 0.7.1, https://github.com/rustls/rustls-platform-verifier
 // (android/rustls-platform-verifier), under Apache-2.0 or MIT, Copyright (c)
-// 2022 1Password. The one change is `BuildConfig` below. Take a new copy when
-// Cargo.lock moves to another version of the crate.
+// 2022 1Password. Two changes: `BuildConfig` below, and that only a revoked
+// certificate is reported as one (see the end of `verifyCertificateChain`).
+// Take a new copy when Cargo.lock moves to another version of the crate.
 
 package org.rustls.platformverifier
 
@@ -367,7 +368,14 @@ internal object CertificateVerifier {
             try {
                 validator.validate(certFactory.generateCertPath(validChain), parameters)
             } catch (e: CertPathValidatorException) {
-                return VerificationResult(StatusCode.Revoked, e.toString())
+                // Changed here: the original says `Revoked` for every
+                // failure, also when nothing could be found out. GitHub's
+                // certificate is one of those on Android 14. The chain itself
+                // passed Android's check above.
+                if (e.reason == CertPathValidatorException.BasicReason.REVOKED) {
+                    return VerificationResult(StatusCode.Revoked, e.toString())
+                }
+                Log.w(TAG, "revocation status unknown (${e.reason}): $e")
             }
         } else {
             // This is allowed to be skipped since revocation checking is best-effort.
