@@ -39,6 +39,9 @@ pub struct LoginField {
 /// A round of questions from the server: a password, a one-time code.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct LoginPrompt {
+    /// The host being connected to, by its name in the vault: the rest is
+    /// the server's own text, which may claim to be any other.
+    pub host: String,
     pub title: String,
     pub instructions: String,
     pub fields: Vec<LoginField>,
@@ -59,7 +62,9 @@ pub(crate) fn attach(
     engine: SshEngine,
     vault: Arc<Mutex<VaultStore>>,
     prompts: Arc<dyn ConnectPrompts>,
+    host: &str,
 ) -> SshEngine {
+    let host = host.to_owned();
     let (key_tx, mut key_rx) =
         tokio::sync::mpsc::channel::<(HostKeyQuery, tokio::sync::oneshot::Sender<bool>)>(1);
     let asker = Arc::clone(&prompts);
@@ -79,6 +84,7 @@ pub(crate) fn attach(
         while let Some((query, answer)) = login_rx.recv().await {
             let expected = query.prompts.len();
             let prompt = LoginPrompt {
+                host: host.clone(),
                 title: query.name,
                 instructions: query.instructions,
                 fields: query

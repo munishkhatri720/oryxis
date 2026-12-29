@@ -56,10 +56,9 @@ const SIMPLE_UPLOAD: usize = 4 * 1024 * 1024;
 /// A resumable session's piece. Google wants a multiple of 256 KiB; this
 /// size keeps each request well inside the client's time budget.
 const CHUNK: usize = 8 * 1024 * 1024;
-/// Copies of the snapshot one round reads. CHOSEN: more than two is
-/// already rare; the rest wait for the next round instead of filling
-/// memory.
-const MAX_COPIES: usize = 8;
+/// Copies of the snapshot one round reads. Even three are rare;
+/// the rest wait for the next round instead of filling memory.
+const MAX_COPIES: usize = 3;
 
 pub(crate) fn authorization_request(app: &App) -> oryxis_oauth::AuthorizationRequest {
     oryxis_oauth::AuthorizationRequest {

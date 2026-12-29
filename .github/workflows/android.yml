@@ -26,6 +26,11 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   NDK: 28.2.13676358
+  # A library server sometimes answers "too many requests": ask it again for
+  # about two minutes, not for half a second.
+  GRADLE_OPTS: >-
+    -Dorg.gradle.internal.repository.max.tentatives=8
+    -Dorg.gradle.internal.repository.initial.backoff=1000
 
 jobs:
   engine:
@@ -52,6 +57,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
       - name: Install the NDK, cargo-ndk and an SSH server for the tests
         run: |
           sudo apt-get update && sudo apt-get install -y openssh-server

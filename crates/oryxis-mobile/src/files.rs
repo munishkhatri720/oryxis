@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oryxis_ssh::{MonitorConn, SftpClient, UploadOptions};
+use oryxis_ssh::{MonitorConn, SftpClient, UploadOptions, remote_part_path};
 use oryxis_vault::VaultStore;
 
 use crate::dial::{self, DialPlan};
@@ -135,8 +135,24 @@ impl FileBrowser {
         Ok(kind_of(self.sftp.stat(&path).await?.permissions))
     }
 
-    pub async fn make_directory(&self, path: String) -> Result<(), MobileError> {
-        Ok(self.sftp.create_dir(&path).await?)
+    /// Whether there is anything at `path`. An answer that could not be had
+    /// is an error, not a no: the caller may be about to write there.
+    pub async fn exists(&self, path: String) -> Result<bool, MobileError> {
+        match self.sftp.lstat(&path).await {
+            Ok(_) => Ok(true),
+            Err(e) if e.to_string().to_lowercase().contains("no such file") => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// With `mode`, as closed to others as the folder it is a copy of; its
+    /// owner can always write to it.
+    pub async fn make_directory(&self, path: String, mode: Option<u32>) -> Result<(), MobileError> {
+        self.sftp.create_dir(&path).await?;
+        if let Some(mode) = mode {
+            self.sftp.chmod(&path, mode & 0o777 | 0o700).await?;
+        }
+        Ok(())
     }
 
     pub async fn rename(&self, from: String, to: String) -> Result<(), MobileError> {
@@ -172,11 +188,17 @@ impl FileBrowser {
 
     /// Copy `local` to `path`. The file shows up there once it is whole. One
     /// that is there already is an error, unless it is to be replaced.
+    ///
+    /// With `mode`, or in place of another file, nobody else can read it
+    /// before it has that mode. Only the nine permission bits of `mode`
+    /// count: it may be another server's word, and who a program runs as is
+    /// not for that one to say.
     pub async fn upload(
         &self,
         local: String,
         path: String,
         replace: bool,
+        mode: Option<u32>,
         progress: Arc<Progress>,
     ) -> Result<(), MobileError> {
         let (target, existing) = self.destination(&path).await?;
@@ -184,16 +206,22 @@ impl FileBrowser {
             return Err(MobileError::FileExists(path));
         }
         progress.bytes.store(0, Ordering::Relaxed);
+        let mode = mode.map(|m| m & 0o777).or(existing.flatten().map(|m| m & 0o7777));
+        if mode.is_some() {
+            // The upload writes into this file and renames it at the end.
+            let scratch = remote_part_path(&target);
+            self.sftp.write_file(&scratch, b"").await?;
+            self.sftp.chmod(&scratch, 0o600).await?;
+        }
         let options = UploadOptions {
             progress: Some(Arc::clone(&progress.bytes)),
             temp_name: true,
             ..Default::default()
         };
         self.sftp.upload_from_options(Path::new(&local), &target, options).await?;
-        // The new file took the old one's place, and takes its mode: a
-        // script stays executable, a private file private.
-        if let Some(Some(mode)) = existing {
-            self.sftp.chmod(&target, mode & 0o7777).await?;
+        // A script stays executable, a private file private.
+        if let Some(mode) = mode {
+            self.sftp.chmod(&target, mode).await?;
         }
         Ok(())
     }
@@ -224,7 +252,7 @@ async fn open(
     vault: Arc<Mutex<VaultStore>>,
     prompts: Arc<dyn ConnectPrompts>,
 ) -> Result<Arc<FileBrowser>, MobileError> {
-    let engine = prompts::attach(plan.engine.clone(), vault, prompts);
+    let engine = prompts::attach(plan.engine.clone(), vault, prompts, &plan.conn.label);
     let connection =
         engine.connect_monitor(&plan.conn, plan.password(), plan.key(), plan.resolver.as_ref()).await?;
     let sftp = connection.open_sftp(OPEN_TIMEOUT).await?;

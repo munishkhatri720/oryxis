@@ -31,6 +31,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
@@ -43,8 +44,10 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.concurrent.CompletableFuture
 import java.time.Duration
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -607,6 +610,8 @@ class AppTest {
             here.resolve("tools/run.sh").apply { writeText("#!/bin/sh"); setExecutable(true) }
             here.resolve("tools/deep/a.txt").writeText("deep down")
             here.resolve("notes.txt").writeText("new")
+            Files.setPosixFilePermissions(here.resolve("tools/deep").toPath(), PosixFilePermissions.fromString("rwx------"))
+            Files.setPosixFilePermissions(here.resolve("tools/deep/a.txt").toPath(), PosixFilePermissions.fromString("rw-------"))
             val there = files.newFolder("there")
             there.resolve("notes.txt").writeText("old")
 
@@ -645,10 +650,25 @@ class AppTest {
             assertEquals("new", there.resolve("notes.txt").readText())
             assertEquals("deep down", there.resolve("tools/deep/a.txt").readText())
             assertTrue(there.resolve("tools/run.sh").canExecute())
+            val rights = { name: String -> PosixFilePermissions.toString(Files.getPosixFilePermissions(there.resolve(name).toPath())) }
+            assertEquals("rwx------", rights("tools/deep"))
+            assertEquals("rw-------", rights("tools/deep/a.txt"))
             assertTrue(here.resolve("tools/run.sh").exists())
             assertTrue(Browser.transferFolder(app.activity.application).list()!!.isEmpty())
+
+            // The first host closed in the middle of it: this copy fails, and
+            // nothing else.
+            val large = here.resolve("large").apply { writeBytes(ByteArray(60_000_000)) }
+            app.runOnUiThread {
+                val file = RemoteFile(large.name, FileKind.FILE, large.length().toULong(), null, null)
+                to.paste(there.path, Copied(from, here.path, listOf(file)))
+            }
+            waitFor("the start") { to.transfers.value.last().status.value is Transfer.Status.Running }
             app.runOnUiThread { model.close(from) }
             assertEquals(null, model.ui.value.copied)
+            waitFor("the failure") { to.transfers.value.last().status.value is Transfer.Status.Failed }
+            assertTrue(!there.resolve("large").exists())
+            assertEquals(Tab.Status.Open, to.status.value)
         }
     }
 
@@ -724,6 +744,26 @@ class AppTest {
         picture("12-settings")
         app.onNodeWithContentDescription("Allow screenshots").performClick()
         waitFor("none again") { blocked() }
+    }
+
+    /** The scan itself is the system's, and not here to be tested. */
+    @Test
+    fun theLockScreenShowsThePasswordOnlyOnRequest() {
+        createVaultWithoutBackup()
+        val isOn = BiometricUnlock::class.java.getDeclaredField("on").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        (isOn.get(model.biometrics) as MutableStateFlow<Boolean>).value = true
+        app.runOnUiThread { model.lock(byHand = true) }
+        waitFor("the lock screen") { model.ui.value.phase == Phase.Locked }
+        app.onNodeWithText("Oryxis is locked").assertExists()
+        app.onNode(hasSetTextAction()).assertDoesNotExist()
+        picture("17-locked")
+        tap("Use password")
+        type("Vault password", "correct horse")
+        picture("17-password")
+        // The keyboard's own button will do.
+        app.onNode(hasSetTextAction()).performImeAction()
+        waitFor("the unlocked vault") { model.ui.value.phase == Phase.Open }
     }
 
     @Test

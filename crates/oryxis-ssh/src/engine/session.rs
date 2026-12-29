@@ -496,13 +496,19 @@ impl SshSession {
         let collect = async {
             loop {
                 match channel.wait().await {
-                    Some(russh::ChannelMsg::Data { data }) => stdout.extend_from_slice(&data),
-                    Some(russh::ChannelMsg::Eof) | Some(russh::ChannelMsg::ExitStatus { .. }) | None => break,
+                    Some(russh::ChannelMsg::Data { data }) => {
+                        stdout.extend_from_slice(&data);
+                        // No os-release comes near this; a hostile server's may.
+                        if stdout.len() > 64 * 1024 {
+                            return false;
+                        }
+                    }
+                    Some(russh::ChannelMsg::Eof) | Some(russh::ChannelMsg::ExitStatus { .. }) | None => return true,
                     _ => {}
                 }
             }
         };
-        if tokio::time::timeout(std::time::Duration::from_secs(6), collect).await.is_err() {
+        if tokio::time::timeout(std::time::Duration::from_secs(6), collect).await != Ok(true) {
             return None;
         }
 
@@ -515,14 +521,20 @@ impl SshSession {
         for line in os_release.lines() {
             if let Some(rest) = line.strip_prefix("ID=") {
                 let id = rest.trim().trim_matches('"').trim_matches('\'').to_lowercase();
-                if !id.is_empty() { return Some(id); }
+                if is_os_id(&id) { return Some(id); }
             }
         }
         // Fallback: uname -s → darwin / freebsd / openbsd / netbsd / linux.
         let u = uname_s.to_lowercase();
-        if !u.is_empty() && u != "linux" { return Some(u); }
+        if is_os_id(&u) && u != "linux" { return Some(u); }
         None
     }
+}
+
+/// Whether the server's word for its system can be one: it is stored in
+/// the vault and synced, so not just any text will do.
+fn is_os_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && !id.chars().any(char::is_control)
 }
 
 impl Drop for SshSession {

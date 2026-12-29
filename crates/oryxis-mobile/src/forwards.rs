@@ -172,7 +172,7 @@ impl MobileVault {
         if rule.kind != ForwardKind::Remote && rule.listen_port < 1024 {
             return Err(MobileError::Invalid("On a phone, an app can only listen on ports from 1024 up".into()));
         }
-        let engine = prompts::attach(plan.engine.clone(), self.shared_store(), prompts);
+        let engine = prompts::attach(plan.engine.clone(), self.shared_store(), prompts, &plan.conn.label);
         let connection = engine
             .connect_forward_conn(&plan.conn, plan.password(), plan.key(), plan.resolver.as_ref())
             .await?;

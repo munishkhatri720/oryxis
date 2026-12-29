@@ -209,9 +209,23 @@ async fn files_are_copied_both_ways() {
 
     let far = dir.path().join("far");
     let at = |name: &str| far.join(name).display().to_string();
-    files.make_directory(at("")).await.unwrap();
-    files.make_directory(at("Sub dir")).await.unwrap();
+    files.make_directory(at(""), None).await.unwrap();
+    files.make_directory(at("Sub dir"), None).await.unwrap();
     std::fs::write(far.join("Sub dir/inside"), "x").unwrap();
+
+    // As closed as what they are copied from, and never setuid.
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |name: &str| std::fs::metadata(far.join(name)).unwrap().permissions().mode() & 0o7777;
+    files.make_directory(at("closed"), Some(0o4550)).await.unwrap();
+    assert_eq!(mode("closed"), 0o750);
+    let program = dir.path().join("program").display().to_string();
+    std::fs::write(&program, "x").unwrap();
+    files.upload(program, at("program"), false, Some(0o4711), Arc::new(Progress::new())).await.unwrap();
+    assert_eq!(mode("program"), 0o711);
+    assert!(files.exists(at("program")).await.unwrap());
+    assert!(!files.exists(at("nothing")).await.unwrap());
+    std::fs::remove_file(far.join("program")).unwrap();
+    std::fs::remove_dir(far.join("closed")).unwrap();
 
     // Large enough for the parallel path, and one below it.
     let big: Vec<u8> = (0..9_000_000u32).map(|i| (i % 251) as u8).collect();
@@ -219,7 +233,7 @@ async fn files_are_copied_both_ways() {
     for bytes in [&big[..], b"#!/bin/sh\n"] {
         std::fs::write(&near, bytes).unwrap();
         let progress = Arc::new(Progress::new());
-        files.upload(near.clone(), at("it's.sh"), true, progress.clone()).await.unwrap();
+        files.upload(near.clone(), at("it's.sh"), true, None, progress.clone()).await.unwrap();
         assert_eq!(progress.bytes(), bytes.len() as u64);
         assert_eq!(std::fs::read(far.join("it's.sh")).unwrap(), bytes);
         files.set_mode(at("it's.sh"), 0o750).await.unwrap();
@@ -232,11 +246,11 @@ async fn files_are_copied_both_ways() {
     std::os::unix::fs::symlink("it's.sh", far.join("link")).unwrap();
     std::fs::write(&near, "new").unwrap();
     let progress = Arc::new(Progress::new());
-    let kept = files.upload(near.clone(), at("link"), false, progress.clone()).await;
+    let kept = files.upload(near.clone(), at("link"), false, None, progress.clone()).await;
     assert!(matches!(kept, Err(MobileError::FileExists(_))));
-    files.upload(near.clone(), at("link"), true, progress.clone()).await.unwrap();
+    files.upload(near.clone(), at("link"), true, None, progress.clone()).await.unwrap();
     assert_eq!(std::fs::read_to_string(far.join("it's.sh")).unwrap(), "new");
-    assert!(matches!(files.upload(near, at("Sub dir"), true, progress).await, Err(MobileError::Invalid(_))));
+    assert!(matches!(files.upload(near, at("Sub dir"), true, None, progress).await, Err(MobileError::Invalid(_))));
 
     let listed = files.list(at("")).await.unwrap();
     let shown: Vec<_> = listed.iter().map(|f| (f.name.as_str(), f.kind, f.mode)).collect();

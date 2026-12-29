@@ -12,6 +12,8 @@ import android.security.keystore.KeyProperties
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
@@ -45,7 +47,11 @@ class BiometricUnlock(private val context: Context) {
 
     fun turnOff() {
         file.delete()
-        keyStore().deleteEntry(KEY)
+        try {
+            keyStore().deleteEntry(KEY)
+        } catch (_: GeneralSecurityException) {
+            // Without the file it opens nothing.
+        }
         on.value = false
     }
 
@@ -55,11 +61,13 @@ class BiometricUnlock(private val context: Context) {
             val cipher = Cipher.getInstance(CIPHER).apply { init(Cipher.ENCRYPT_MODE, newKey()) }
             val ready = scan(activity, cipher) ?: return
             val sealed = ready.doFinal(password.toByteArray())
-            file.writeBytes(ready.iv + sealed)
+            // Whole or not at all: half of it would be there at every start.
+            val part = File(file.path + ".new")
+            part.writeBytes(ready.iv + sealed)
+            if (!part.renameTo(file)) throw IOException()
             on.value = true
-        } catch (_: GeneralSecurityException) {
-            turnOff()
-        } catch (_: ProviderException) {
+        } catch (e: Exception) {
+            if (!isExpected(e)) throw e
             turnOff()
         }
     }
@@ -67,8 +75,11 @@ class BiometricUnlock(private val context: Context) {
     sealed interface Opened {
         data class Password(val password: String) : Opened
 
-        /** The scan was cancelled or failed. */
+        /** The scan was cancelled. */
         data object Nothing : Opened
+
+        /** The person chose the password, or no scan works for now. */
+        data object UsePassword : Opened
 
         /** The key is gone, and the biometric unlock with it. */
         data object Invalidated : Opened
@@ -76,18 +87,26 @@ class BiometricUnlock(private val context: Context) {
 
     suspend fun open(activity: Activity): Opened {
         try {
+            var typing = false
             val stored = file.readBytes()
             val key = keyStore().getKey(KEY, null) as SecretKey? ?: throw KeyPermanentlyInvalidatedException()
             val cipher = Cipher.getInstance(CIPHER)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, stored, 0, IV_BYTES))
-            val ready = scan(activity, cipher) ?: return Opened.Nothing
+            val ready = scan(activity, cipher) { typing = true }
+                ?: return if (typing) Opened.UsePassword else Opened.Nothing
             val password = ready.doFinal(stored, IV_BYTES, stored.size - IV_BYTES)
             return Opened.Password(password.decodeToString()).also { password.fill(0) }
-        } catch (_: GeneralSecurityException) {
+        } catch (e: Exception) {
+            if (!isExpected(e)) throw e
             turnOff()
             return Opened.Invalidated
         }
     }
+
+    /** What the storage and the key store throw. The typed password still
+     *  opens the vault, so none of it may end the app. */
+    private fun isExpected(e: Exception) =
+        e is IOException || e is GeneralSecurityException || e is ProviderException || e is IllegalArgumentException
 
     private fun keyStore() = KeyStore.getInstance(PROVIDER).apply { load(null) }
 
@@ -108,13 +127,18 @@ class BiometricUnlock(private val context: Context) {
             .generateKey()
     }
 
-    private suspend fun scan(activity: Activity, cipher: Cipher): Cipher? = suspendCancellableCoroutine { waiting ->
+    private suspend fun scan(
+        activity: Activity,
+        cipher: Cipher,
+        onPassword: () -> Unit = {},
+    ): Cipher? = suspendCancellableCoroutine { waiting ->
         val cancel = CancellationSignal()
         waiting.invokeOnCancellation { cancel.cancel() }
         val prompt = BiometricPrompt.Builder(activity)
             .setTitle(activity.getString(R.string.app_name))
             .setConfirmationRequired(false)
             .setNegativeButton(activity.getString(R.string.use_password), activity.mainExecutor) { _, _ ->
+                onPassword()
                 if (waiting.isActive) waiting.resume(null)
             }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -130,6 +154,11 @@ class BiometricUnlock(private val context: Context) {
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    val stopped = errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED ||
+                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT
+                    // Too many tries, say: another scan would fail as well.
+                    if (!stopped) onPassword()
                     if (waiting.isActive) waiting.resume(null)
                 }
             },

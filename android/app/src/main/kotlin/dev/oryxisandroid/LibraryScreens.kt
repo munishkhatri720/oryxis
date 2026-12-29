@@ -205,7 +205,8 @@ fun readFile(context: Context, file: Uri, limit: Int): ByteArray? = try {
     }
 } catch (_: IOException) {
     null
-} catch (_: SecurityException) {
+} catch (_: RuntimeException) {
+    // Another app's exception, of any kind.
     null
 }
 

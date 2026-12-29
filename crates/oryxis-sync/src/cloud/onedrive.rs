@@ -67,7 +67,7 @@ async fn fetch(client: &Client, bearer: &str, name: &str, cap: usize) -> Result<
     let Some(url) = found.download_url else {
         return Err(CloudError::Service("OneDrive gave no download address".into()));
     };
-    let response = client.inner.get(url).send().await.map_err(transport)?;
+    let response = client.inner.get(url).send().await.map_err(|e| transport(e.without_url()))?;
     if !response.status().is_success() {
         return Err(http::unexpected(response).await);
     }

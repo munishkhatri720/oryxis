@@ -3,7 +3,7 @@
     <string name="app_name">Oryxis Mobile (unofficial)</string>
     <string name="create_title">Create your vault</string>
     <string name="create_hint">This password encrypts everything on this phone. Nobody can reset it.</string>
-    <string name="unlock_title">Unlock your vault</string>
+    <string name="locked_title">Oryxis is locked</string>
     <string name="vault_password">Vault password</string>
     <string name="repeat_password">Repeat the password</string>
     <string name="passwords_differ">The passwords are different</string>
@@ -22,12 +22,13 @@
     <string name="new_host_title">First connection</string>
     <string name="new_host_text">Compare this fingerprint with the one your server shows before you trust it.</string>
     <string name="changed_host_title">The server\'s key changed</string>
-    <string name="changed_host_text">Someone may be intercepting this connection. Continue only if you know why the key changed.</string>
+    <string name="changed_host_text">Someone may be intercepting this connection. The app does not connect. If you know why the key changed, forget this server under Settings, Trusted servers, and connect again.</string>
     <string name="previous_fingerprint">Trusted until now: %1$s</string>
     <string name="trust">Trust</string>
     <string name="just_once">Just once</string>
     <string name="reject">Reject</string>
     <string name="login">Log in</string>
+    <string name="login_for">Asked by the server while connecting to %1$s</string>
     <string name="submit">Submit</string>
     <string name="no_hosts">No hosts yet. Tap + to add one.</string>
     <string name="remember">Unlock with fingerprint or face next time</string>
@@ -272,6 +273,7 @@
         <item quantity="one">%1$d of %2$d file</item>
         <item quantity="other">%1$d of %2$d files</item>
     </plurals>
+    <string name="too_many_files">This folder holds more than %1$d files</string>
     <plurals name="not_read">
         <item quantity="one">Everything else is copied, but %1$d item could not be read: %2$s</item>
         <item quantity="other">Everything else is copied, but %1$d items could not be read, the first: %2$s</item>

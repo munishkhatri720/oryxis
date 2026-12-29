@@ -29,7 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.BackupProblem
 import uniffi.oryxis_mobile.BackupService
@@ -40,7 +42,6 @@ import uniffi.oryxis_mobile.newRepositoryPage
 import uniffi.oryxis_mobile.newTokenPage
 import uniffi.oryxis_mobile.redirectAddress
 import uniffi.oryxis_mobile.suggestPassphrase
-import java.time.LocalDate
 
 /** "5 minutes ago", or that it never happened. */
 @Composable
@@ -164,8 +165,9 @@ private fun BackupSetup(ui: UiState, model: AppModel, onBack: () -> Unit) {
         } else {
             Field(stringResource(R.string.folder_name), name) { name = backupFolderTyped(it) }
             Text(stringResource(R.string.passphrase_hint))
-            Field(stringResource(R.string.backup_passphrase), passphrase) { passphrase = it }
-            Field(stringResource(R.string.repeat_passphrase), repeated) { repeated = it }
+            // Shown, but of the type that a keyboard does not learn from.
+            Field(stringResource(R.string.backup_passphrase), passphrase, keyboard = KeyboardType.Password) { passphrase = it }
+            Field(stringResource(R.string.repeat_passphrase), repeated, keyboard = KeyboardType.Password) { repeated = it }
             if (repeated.isNotEmpty() && repeated.trim() != passphrase.trim()) {
                 Text(stringResource(R.string.passphrases_differ), color = MaterialTheme.colorScheme.error)
             }

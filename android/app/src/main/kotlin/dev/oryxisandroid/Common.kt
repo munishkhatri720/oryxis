@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -51,6 +53,8 @@ fun Field(
     secret: Boolean = false,
     keyboard: KeyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
     enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    onDone: (() -> Unit)? = null,
     onChange: (String) -> Unit,
 ) = OutlinedTextField(
     value = value,
@@ -59,8 +63,13 @@ fun Field(
     singleLine = true,
     enabled = enabled,
     visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = keyboard),
-    modifier = Modifier.fillMaxWidth(),
+    keyboardOptions = KeyboardOptions(
+        autoCorrectEnabled = false,
+        keyboardType = keyboard,
+        imeAction = if (onDone == null) ImeAction.Default else ImeAction.Done,
+    ),
+    keyboardActions = KeyboardActions(onDone?.let { { it() } }),
+    modifier = modifier.fillMaxWidth(),
 )
 
 /** A field of several lines of code. */

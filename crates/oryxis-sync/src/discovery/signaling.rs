@@ -166,8 +166,9 @@ impl SignalingClient {
             )));
         }
 
-        resp.json::<LookupResponse>()
+        let body = crate::relay::capped(resp, 64 * 1024)
             .await
-            .map_err(|e| SyncError::Discovery(format!("Signaling parse: {}", e)))
+            .map_err(|e| SyncError::Discovery(format!("Signaling lookup: {e}")))?;
+        serde_json::from_slice(&body).map_err(|e| SyncError::Discovery(format!("Signaling parse: {}", e)))
     }
 }

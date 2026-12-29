@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -21,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -57,7 +59,8 @@ fun App(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize()) {
         when (ui.phase) {
-            Phase.Loading -> Unit
+            // Empty for a moment; for good only if the vault cannot be opened.
+            Phase.Loading -> Column(Modifier.safeDrawingPadding()) { ui.error?.let { Text(it, Modifier.padding(16.dp)) } }
             Phase.Create -> if (ui.page == Page.Restore) {
                 Restore(ui, model) { model.show(null as Page?) }
             } else {
@@ -192,14 +195,17 @@ private fun HostKeyDialog(question: Question.HostKey) {
                 previous?.let { Text(stringResource(R.string.previous_fingerprint, it)) }
             }
         },
-        // A changed key is never one tap away from being trusted for good.
+        // A changed key is refused, until the old one is forgotten in the
+        // settings: a decision, not a tap in a hurry.
         confirmButton = {
             if (previous == null) {
                 TextButton({ answer(HostKeyDecision.TRUST) }) { Text(stringResource(R.string.trust)) }
             }
         },
         dismissButton = {
-            TextButton({ answer(HostKeyDecision.ONCE) }) { Text(stringResource(R.string.just_once)) }
+            if (previous == null) {
+                TextButton({ answer(HostKeyDecision.ONCE) }) { Text(stringResource(R.string.just_once)) }
+            }
             TextButton({ answer(HostKeyDecision.REJECT) }) { Text(stringResource(R.string.reject)) }
         },
     )
@@ -214,6 +220,8 @@ private fun LoginDialog(question: Question.Login) {
         title = { Text(prompt.title.ifBlank { stringResource(R.string.login) }) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                // Only this is ours: the server words the rest as it likes.
+                Text(stringResource(R.string.login_for, prompt.host), style = MaterialTheme.typography.bodySmall)
                 if (prompt.instructions.isNotBlank()) Text(prompt.instructions)
                 prompt.fields.forEachIndexed { i, field ->
                     Field(field.label, answers[i], secret = !field.echo) { answers[i] = it }

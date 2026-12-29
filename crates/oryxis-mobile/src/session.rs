@@ -180,7 +180,7 @@ async fn dial(
     rows: u16,
     prompts: Arc<dyn ConnectPrompts>,
 ) -> Result<(SshSession, mpsc::Receiver<Vec<u8>>), MobileError> {
-    let engine = prompts::attach(plan.engine.clone(), vault, prompts);
+    let engine = prompts::attach(plan.engine.clone(), vault, prompts, &plan.conn.label);
     Ok(engine
         .connect_with_resolver(
             &plan.conn,

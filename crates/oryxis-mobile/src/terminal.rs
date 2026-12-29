@@ -100,6 +100,9 @@ pub struct KeyModifiers {
     pub shift: bool,
 }
 
+/// The longest text a program on the server may put in the clipboard.
+const MAX_CLIPBOARD: usize = 100_000;
+
 /// What the emulator asks of the outside while it reads output.
 #[derive(Default)]
 pub(crate) struct Requests {
@@ -121,7 +124,8 @@ impl EventListener for Proxy {
             // A program may set the clipboard (tmux, vim), as on the
             // desktop; `ClipboardLoad` goes unanswered, because a server
             // has no business reading a phone's clipboard.
-            Event::ClipboardStore(_, text) => requests.clipboard = Some(text),
+            // Past a size, Android ends the app that sets it.
+            Event::ClipboardStore(_, text) if text.len() <= MAX_CLIPBOARD => requests.clipboard = Some(text),
             _ => {}
         }
     }

@@ -137,7 +137,7 @@ impl RelayClient {
                 tokio::time::sleep(SEND_AGAIN_AFTER).await;
                 continue;
             }
-            let body = resp.text().await.unwrap_or_default();
+            let body = refusal(resp).await;
             return Err(SyncError::Transport(format!(
                 "relay POST {url} -> {status}: {body}"
             )));
@@ -185,7 +185,7 @@ impl RelayClient {
             return Ok(None);
         }
         if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
+            let body = refusal(resp).await;
             // 404 / 410 / 501 mean the relay can't service this request
             // even if we retry: wrong path, deprecated worker, recipient
             // slot deleted server-side. Surface as a distinct error so
@@ -206,14 +206,32 @@ impl RelayClient {
             .and_then(|h| h.to_str().ok())
             .and_then(|s| Uuid::parse_str(s).ok())
             .ok_or_else(|| SyncError::Protocol("relay GET: missing sender id".into()))?;
-        let body = resp
-            .bytes()
+        let body = capped(resp, MAX_FRAME_BYTES)
             .await
             .map_err(|e| SyncError::Transport(format!("relay GET body: {e}")))?;
         let msg = crate::protocol::decode_message(&body)
             .map_err(|e| SyncError::Protocol(format!("relay decode: {e}")))?;
         Ok(Some((sender_id, msg)))
     }
+}
+
+/// Read an answer, refusing one past `cap`: the relay is not trusted with
+/// this device's memory either.
+pub(crate) async fn capped(mut resp: reqwest::Response, cap: usize) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if out.len() + chunk.len() > cap {
+            return Err(format!("the answer is larger than {cap} bytes"));
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
+}
+
+/// The start of what the relay said about a request it refused.
+async fn refusal(resp: reqwest::Response) -> String {
+    let body = capped(resp, 64 * 1024).await.unwrap_or_default();
+    String::from_utf8_lossy(&body).chars().take(300).collect()
 }
 
 #[cfg(test)]

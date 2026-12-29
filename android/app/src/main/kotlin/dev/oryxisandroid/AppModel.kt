@@ -7,11 +7,14 @@ import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.PersistableBundle
 import android.os.SystemClock
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -57,8 +60,6 @@ import uniffi.oryxis_mobile.SyncListener
 import uniffi.oryxis_mobile.SyncSettings
 import uniffi.oryxis_mobile.SyncStatus
 import uniffi.oryxis_mobile.isPairingLink
-import java.io.IOException
-import java.util.concurrent.atomic.AtomicBoolean
 
 enum class Phase { Loading, Create, Locked, Open }
 
@@ -207,6 +208,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         cancelSignIn()
         vault.lock()
         hearNetwork(false)
+        state.value.browsers.forEach(Browser::forgetUnfinished)
         state.update {
             it.copy(
                 phase = Phase.Locked, library = Library(), copies = null, page = null, account = null, offer = null,
@@ -221,11 +223,19 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     /** The app opened a system screen (a file picker) and will be back. */
     var leavingBriefly = false
 
+    /** How long the vault stays open after leaving, as of then: a sign-in
+     *  that ended meanwhile was still a reason to wait. */
+    private var leftFor = 0L
+
     fun leftForeground() {
-        val wait = lockDelay()
-        leftAt = SystemClock.elapsedRealtime()
+        leftFor = lockDelay()
+        leftAt = SystemClock.elapsedRealtime().also(::lockAfterLeaving)
+    }
+
+    private fun lockAfterLeaving(at: Long) {
+        pendingLock?.cancel()
         pendingLock = scope.launch {
-            delay(wait)
+            delay(at + leftFor - SystemClock.elapsedRealtime())
             lock()
         }
     }
@@ -234,7 +244,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         scanAtOnce = true
         pendingLock?.cancel()
         // The timer stands still while the phone sleeps; the clock does not.
-        leftAt?.let { if (SystemClock.elapsedRealtime() - it >= lockDelay()) lock() }
+        leftAt?.let { if (SystemClock.elapsedRealtime() - it >= leftFor) lock() }
         leftAt = null
         leavingBriefly = false
     }
@@ -310,8 +320,14 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private suspend fun opened(page: Page? = null) {
         refresh()
         state.update { it.copy(phase = Phase.Open, page = page, account = null) }
-        vault.startSync(this)
-        refreshCopies()
+        try {
+            vault.startSync(this)
+            refreshCopies()
+        } finally {
+            // Left while the password was being checked: that lock came too
+            // early to find anything open.
+            withContext(NonCancellable + Dispatchers.Main) { leftAt?.let(::lockAfterLeaving) }
+        }
     }
 
     private fun refresh() {
@@ -487,7 +503,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         val sealed = vault.exportFile(password)
         try {
             app.contentResolver.openOutputStream(to, "wt")?.use { it.write(sealed) } ?: throw IOException()
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            // Also whatever the other app throws.
+            if (e !is IOException && e !is RuntimeException) throw e
             throw MobileException.Vault(e.message ?: app.getString(R.string.file_not_written))
         }
         state.update { it.copy(page = null) }
@@ -595,7 +613,13 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     }
 
     private fun dial(host: Host): Tab {
-        val tab = Tab(host, { changed(true) }) { text -> scope.launch { copy(text) } }
+        lateinit var tab: Tab
+        tab = Tab(host, { changed(true) }) { text ->
+            scope.launch {
+                // Only the shell the person is looking at may do that.
+                if (state.value.run { phase == Phase.Open && current === tab } && leftAt == null) copy(text)
+            }
+        }
         tab.dial = scope.launch {
             try {
                 // The view asks for its real size once it is drawn.
@@ -614,7 +638,12 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         // `ClipDescription.EXTRA_IS_SENSITIVE`, which older systems ignore.
         clip.description.extras =
             PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-        app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        try {
+            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+        } catch (e: RuntimeException) {
+            // More text than the system passes on.
+            state.update { it.copy(error = e.message) }
+        }
     }
 
     fun clipboard(): String? {

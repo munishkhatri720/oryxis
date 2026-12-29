@@ -10,6 +10,7 @@ import android.content.Intent
 import android.os.IBinder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
@@ -21,6 +22,7 @@ import uniffi.oryxis_mobile.BackupService
 class SessionService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var latest = 0
+    private var watching: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -28,18 +30,18 @@ class SessionService : Service() {
         // First, whatever the intent: the system kills an app whose service
         // was started for the foreground and did not go there.
         startForeground(NOTIFICATION, notification(1, null))
-        val first = latest == 0
         latest = startId
         if (intent?.action == DISCONNECT) model.disconnectAll()
-        if (first) {
-            scope.launch {
-                combine(model.live, model.signingIn, ::Pair).collect { (count, signIn) ->
-                    if (count > 0 || signIn != null) {
-                        getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(count, signIn))
-                    } else {
-                        // Refused when a newer start is on its way.
-                        stopSelfResult(latest)
-                    }
+        // Anew each time: a start that came while the last connection ended
+        // had refused the stop, and nothing would try it again.
+        watching?.cancel()
+        watching = scope.launch {
+            combine(model.live, model.signingIn, ::Pair).collect { (count, signIn) ->
+                if (count > 0 || signIn != null) {
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(count, signIn))
+                } else {
+                    // Refused when a newer start is on its way.
+                    stopSelfResult(latest)
                 }
             }
         }

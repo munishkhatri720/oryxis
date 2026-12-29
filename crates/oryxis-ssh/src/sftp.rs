@@ -2567,8 +2567,9 @@ pub(crate) fn part_path(local: &std::path::Path) -> std::path::PathBuf {
     local.with_file_name(fit_part_name(&name))
 }
 
-/// Scratch path an upload writes into, beside its target on the server.
-fn remote_part_path(remote: &str) -> String {
+/// Scratch path an upload with `temp_name` writes into, beside its target
+/// on the server.
+pub fn remote_part_path(remote: &str) -> String {
     let (dir, name) = match remote.rsplit_once('/') {
         Some((d, n)) => (d, n),
         None => ("", remote),
@@ -2708,13 +2709,11 @@ where
     FRDR: std::future::Future<Output = Result<Vec<u8>, SshError>> + Send + 'static,
     WRT: FnMut(u64, Vec<u8>) -> Result<(), SshError>,
 {
-    let mut pending: std::collections::VecDeque<(u64, u32)> = std::collections::VecDeque::new();
+    // Chunks are cut as the window opens, never listed up front: `size` is
+    // the server's word, and a list for a claimed 2^63 bytes fills memory.
+    // Only the remainders of short reads wait here.
+    let mut remainders: Vec<(u64, u32)> = Vec::new();
     let mut at = from;
-    while at < size {
-        let len = chunk.min(size - at) as u32;
-        pending.push_back((at, len));
-        at += len as u64;
-    }
     // Chunks finish out of order, so the only honest measure of "how much
     // of this destination is real" is the CONTIGUOUS prefix, never the
     // file's length: a chunk that landed past a hole would otherwise make
@@ -2727,7 +2726,13 @@ where
     let mut inflight: tokio::task::JoinSet<ReadChunk> = tokio::task::JoinSet::new();
     loop {
         while inflight.len() < window {
-            let Some((off, len)) = pending.pop_front() else {
+            let (off, len) = if let Some(remainder) = remainders.pop() {
+                remainder
+            } else if at < size {
+                let len = chunk.min(size - at) as u32;
+                at += len as u64;
+                (at - len as u64, len)
+            } else {
                 break;
             };
             // Build the read future here (it's the `Send + 'static` part);
@@ -2772,7 +2777,7 @@ where
         }
         done.store(contiguous, std::sync::atomic::Ordering::Relaxed);
         if got < reqlen {
-            pending.push_front((off + got as u64, reqlen - got));
+            remainders.push((off + got as u64, reqlen - got));
         }
     }
     Ok(())
