@@ -126,6 +126,9 @@ private fun HostRow(host: Host, model: AppModel) = ListItem(
                 IconButton({ model.browse(host) }) {
                     Icon(painterResource(R.drawable.ic_folder), stringResource(R.string.files))
                 }
+                IconButton({ model.monitor(host) }) {
+                    Icon(painterResource(R.drawable.ic_monitor), stringResource(R.string.monitor))
+                }
                 IconButton({ model.show(Page.EditHost(host)) }) {
                     Icon(Icons.Filled.Edit, stringResource(R.string.edit))
                 }

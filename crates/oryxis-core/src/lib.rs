@@ -2,6 +2,7 @@ pub mod agent_paths;
 pub mod credential_stamp;
 pub mod disk;
 pub mod models;
+pub mod monitor;
 pub mod paths;
 pub mod error;
 pub mod jump_route;

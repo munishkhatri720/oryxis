@@ -38,6 +38,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.os.BundleCompat
 import androidx.core.view.children
+import androidx.lifecycle.Lifecycle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.ServerSocket
@@ -731,6 +732,32 @@ class AppTest {
         app.runOnUiThread { model.delete(model.ui.value.library.forwards.single()) }
         waitFor("the end") { run.status.value == Tab.Status.Ended(null) }
         waitFor("the closed port") { runCatching { Socket("127.0.0.1", port).close() }.isFailure }
+    }
+
+    @Test
+    fun aServerIsWatchedWhileItsScreenIsOpen() = withHost { server ->
+        app.onNodeWithContentDescription("Monitor").performClick()
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        val monitor = (model.ui.value.page as Page.Monitor).monitor
+        waitFor("the rates") { monitor.samples.value.lastOrNull()?.cpuPercent != null }
+        app.onNodeWithText("Memory").assertExists()
+        waitFor("a graph") { monitor.samples.value.size > 6 }
+        picture("18-monitor")
+
+        // Out of sight nothing is asked, and the screen's end is the connection's.
+        app.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
+        Thread.sleep(500)
+        shadowOf(Looper.getMainLooper()).idle()
+        val seen = monitor.samples.value.size
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
+        assertEquals(seen, monitor.samples.value.size)
+        app.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor("another look") { monitor.samples.value.size > seen }
+        assertEquals(1, server.connections())
+        app.runOnUiThread { model.lock() }
+        waitFor("the end of the connection") { server.connections() == 0 }
     }
 
     @Test

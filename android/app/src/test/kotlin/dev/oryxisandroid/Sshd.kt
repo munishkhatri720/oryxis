@@ -10,6 +10,12 @@ class Sshd(private val dir: File, authorizedKey: String) : AutoCloseable {
     val user: String = System.getProperty("user.name")
     private val process: Process
 
+    /** How many clients it serves right now, each with a process of its own. */
+    fun connections(): Int {
+        val pid = dir.resolve("pid").readText().trim()
+        return File("/proc/$pid/task/$pid/children").readText().split(' ').count { it.isNotBlank() }
+    }
+
     init {
         val hostKey = dir.resolve("host_key")
         check(ProcessBuilder("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostKey.path).start().waitFor() == 0)
@@ -20,7 +26,7 @@ class Sshd(private val dir: File, authorizedKey: String) : AutoCloseable {
             ListenAddress 127.0.0.1
             HostKey $hostKey
             AuthorizedKeysFile $dir/authorized_keys
-            PidFile none
+            PidFile $dir/pid
             StrictModes no
             PasswordAuthentication no
             KbdInteractiveAuthentication no

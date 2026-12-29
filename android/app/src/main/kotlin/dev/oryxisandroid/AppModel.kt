@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -70,6 +71,7 @@ sealed interface Page {
     data class EditSnippet(val snippet: Snippet?) : Page
     data class EditForward(val rule: Forward?) : Page
     data class Files(val browser: Browser) : Page
+    data class Monitor(val monitor: dev.oryxisandroid.Monitor) : Page
     data object GenerateKey : Page
     data object ImportKey : Page
     data object Servers : Page
@@ -584,6 +586,15 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.update { it.copy(browsers = if (open == null) it.browsers + browser else it.browsers) }
         show(Page.Files(browser))
         SessionService.start(app)
+    }
+
+    /** Runs while its page is the one in front, and ends with it. */
+    fun monitor(host: Host) = show(Page.Monitor(Monitor(host) { vault.monitor(host.id, this) }))
+
+    init {
+        scope.launch {
+            state.map { (it.page as? Page.Monitor)?.monitor }.distinctUntilChanged().collectLatest { it?.run() }
+        }
     }
 
     /** Keep files to paste, or with `null` forget them. */

@@ -84,6 +84,7 @@ private fun OpenVault(ui: UiState, model: AppModel) {
         is Page.EditSnippet -> EditSnippet(page.snippet, ui, model, back)
         is Page.EditForward -> EditForward(page.rule, ui, model, back)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
+        is Page.Monitor -> MonitorScreen(page.monitor, ui, back)
         Page.GenerateKey -> GenerateKey(ui, model, back)
         Page.ImportKey -> ImportKey(ui, model, back)
         Page.Servers -> Servers(ui, model, back)

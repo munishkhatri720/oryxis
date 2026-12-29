@@ -335,4 +335,23 @@
     <string name="listen_host">Open it on (127.0.0.1 keeps it private)</string>
     <string name="open_on_network">Everyone on the same network as this phone can use this port.</string>
     <string name="open_on_server">Everyone who can reach the server can use this port, if the server allows it.</string>
+
+    <!-- Monitoring, host options and terminal appearance -->
+    <string name="monitor">Monitor</string>
+    <string name="measuring">Measuring…</string>
+    <string name="not_told">This server does not tell</string>
+    <string name="processor">Processor</string>
+    <string name="load">Load %1$.2f, %2$.2f, %3$.2f (1, 5 and 15 minutes)</string>
+    <string name="memory">Memory</string>
+    <string name="used_of">%1$s of %2$s used</string>
+    <string name="swap">Swap: %1$s of %2$s used</string>
+    <string name="no_swap">No swap reported</string>
+    <string name="network">Network</string>
+    <string name="received">Received %1$s/s</string>
+    <string name="sent">Sent %1$s/s</string>
+    <string name="disks">Disks</string>
+    <string name="graphics">Graphics processor</string>
+    <string name="uptime">Running for</string>
+    <string name="days_hours">%1$d d %2$d h</string>
+    <string name="hours_minutes">%1$d h %2$d min</string>
 </resources>
