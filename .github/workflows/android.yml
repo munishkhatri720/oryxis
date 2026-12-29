@@ -73,4 +73,8 @@ jobs:
           api-level: 34
           arch: x86_64
           working-directory: android
-          script: ./gradlew connectedDebugAndroidTest ; result=$?; adb logcat -d | grep -E 'rustls|TestRunner: Caused' | tail -20; exit $result
+          # One line: the action runs each line in a shell of its own.
+          script: >-
+            ./gradlew connectedDebugAndroidTest; result=$?;
+            adb logcat -d | grep -E 'rustls|TestRunner: Caused' | tail -20;
+            exit $result
