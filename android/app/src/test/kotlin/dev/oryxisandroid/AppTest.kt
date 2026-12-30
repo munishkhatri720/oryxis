@@ -108,7 +108,12 @@ class AppTest {
         while (true) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
             app.waitForIdle()
-            if (condition()) return
+            if (condition()) {
+                // It may have come true just now: the screen follows.
+                shadowOf(Looper.getMainLooper()).idle()
+                app.waitForIdle()
+                return
+            }
             check(System.nanoTime() < deadline) { "$what: never. ${model.ui.value.error} ${screenText()}" }
             Thread.sleep(20)
         }
@@ -950,7 +955,7 @@ class AppTest {
         // One that the person closes is not told of.
         app.runOnUiThread { shell.disconnect() }
         waitFor("its end") { model.ui.value.tabs.single().status.value is Tab.Status.Ended }
-        assertEquals("Test box", title())
+        waitFor("only what is still open") { title() == "Test box" }
         app.runOnUiThread { model.enteredForeground() }
 
         // A copy takes the place, with how far it is.

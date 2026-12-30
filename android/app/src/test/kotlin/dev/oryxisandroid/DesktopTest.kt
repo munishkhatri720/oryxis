@@ -104,7 +104,12 @@ class DesktopTest {
         while (true) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
             app.waitForIdle()
-            if (condition()) return
+            if (condition()) {
+                // It may have come true just now: the screen follows.
+                shadowOf(Looper.getMainLooper()).idle()
+                app.waitForIdle()
+                return
+            }
             if (System.nanoTime() > deadline) picture("39-never")
             check(System.nanoTime() < deadline) {
                 "$what: never. ${model.ui.value.error} ${model.ui.value.desktops.map { it.status.value }}"
@@ -210,7 +215,7 @@ class DesktopTest {
         tap("Connect anyway")
         waitFor("the picture") { shows(10, 80, 120) }
         picture("33-desktop")
-        assertEquals(1, runBlocking { model.live.first() })
+        assertEquals(1, runBlocking { model.live.first().connections })
 
         // The finger moves the pointer, wherever it is put down.
         touch { center ->
@@ -235,7 +240,7 @@ class DesktopTest {
         app.runOnUiThread { model.lock() }
         app.waitForIdle()
         assertEquals(null, desktopView())
-        assertEquals(1, runBlocking { model.live.first() })
+        assertEquals(1, runBlocking { model.live.first().connections })
         app.runOnUiThread { model.unlock("correct horse", saved = false) }
         waitFor("the picture again") { shows(10, 80, 120) }
 

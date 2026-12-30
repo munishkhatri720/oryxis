@@ -158,8 +158,8 @@ To cut a release, raise `versionCode` and `versionName` in
 `android-v` and the versionName:
 
 ```bash
-git tag android-v0.6.1
-git push origin android-v0.6.1
+git tag android-v0.7.0
+git push origin android-v0.7.0
 ```
 
 The workflow refuses a tag that does not match, and puts the APK and its

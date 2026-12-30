@@ -85,6 +85,8 @@ class Away(private val shells: () -> List<Tab>, private val canAsk: () -> Boolea
         val now = SystemClock.elapsedRealtime()
         seen.keys.retainAll(open.toSet())
         began.keys.retainAll(open.toSet())
+        // Nor what a shell did that is gone.
+        if (finished?.first !in open) finished = null
         var asks: Doing? = null
         val running = ArrayList<Pair<Long, Doing.Running>>()
         for (tab in open) {
