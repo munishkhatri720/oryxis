@@ -76,20 +76,8 @@ fun DesktopScreen(desktop: Desktop, model: AppModel) {
     LaunchedEffect(desktop, session) {
         view.desktop = desktop
         val open = session ?: return@LaunchedEffect
-        var whole = true
-        while (true) {
-            val changes = withContext(Dispatchers.Default) { open.changes(whole) }
-            whole = false
-            view.show(changes)
-            // A few at a time, so a large picture is never in memory twice.
-            for (some in changes.tiles.chunked(16)) {
-                withContext(Dispatchers.Default) { some.map { it to open.tile(it) } }
-                    .forEach { (tile, pixels) -> view.show(tile, pixels) }
-            }
-            desktop.changed.receive()
-            // One read per drawn frame, however fast the changes come.
-            withFrameNanos {}
-        }
+        // On the view's thread, whichever one runs the effects: a test's do not.
+        withContext(Dispatchers.Main.immediate) { read(desktop, open, view) }
     }
     // Nothing stays pressed on a desktop nobody is looking at.
     DisposableEffect(session) { onDispose { session?.releaseAll() } }
@@ -130,6 +118,24 @@ fun DesktopScreen(desktop: Desktop, model: AppModel) {
                 }
             }
         }
+    }
+}
+
+/** Keep the view's picture up to date. */
+private suspend fun read(desktop: Desktop, session: DesktopSession, view: DesktopView): Nothing {
+    var whole = true
+    while (true) {
+        val changes = withContext(Dispatchers.Default) { session.changes(whole) }
+        whole = false
+        view.show(changes)
+        // A few at a time, so a large picture is never in memory twice.
+        for (some in changes.tiles.chunked(16)) {
+            withContext(Dispatchers.Default) { some.map { it to session.tile(it) } }
+                .forEach { (tile, pixels) -> view.show(tile, pixels) }
+        }
+        desktop.changed.receive()
+        // One read per drawn frame, however fast the changes come.
+        withFrameNanos {}
     }
 }
 

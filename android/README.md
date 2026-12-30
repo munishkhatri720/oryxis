@@ -11,7 +11,8 @@ automatic locking; a dark and a light theme; an encrypted backup in a private Gi
 Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sync with other devices, over the
 local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
-copying between hosts; local, remote and SOCKS port forwards.
+copying between hosts; local, remote and SOCKS port forwards. Remote desktops
+over VNC and RDP, directly or through an SSH host.
 
 ## Install
 
@@ -36,6 +37,14 @@ change over:
 
 App settings, the fingerprint unlock and paired devices have to be set up
 again.
+
+## Remote desktops
+
+Fingers work as on a touchpad, or touch the desktop directly; *Gestures* in
+the menu of an open one explains both. Most VNC servers do not encrypt, and the
+app asks before it uses one: choose an SSH host to go through instead. What only
+the desktop app can do: sound, shared folders, file transfer, H.264, a Remote
+Desktop Gateway, and logins with Kerberos or Microsoft Entra ID.
 
 ## Backup and sync
 

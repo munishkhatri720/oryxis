@@ -73,6 +73,10 @@ fun HostIcon(host: Host, size: Dp = 44.dp) {
     Box(Modifier.size(size).background(color, RoundedCornerShape(size * 0.28f)), Alignment.Center) {
         // White until it would be hard to see (a contrast under 3).
         val tint = if (color.luminance() > 0.3f) Color.Black else Color.White
-        if (icon != null) Icon(icon, null, Modifier.size(size * 0.58f), tint)
+        if (brand == null && host.desktop != null) {
+            Glyph(R.drawable.ic_desktop, size = size * 0.55f, tint = MaterialTheme.colorScheme.onSecondaryContainer)
+        } else if (icon != null) {
+            Icon(icon, null, Modifier.size(size * 0.58f), tint)
+        }
     }
 }

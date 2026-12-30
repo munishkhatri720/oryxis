@@ -345,7 +345,7 @@
     <string name="vnc_unencrypted">Most VNC servers do not encrypt: others on the network can see the screen and what you type. Choose an SSH host to go through, if you have one.</string>
     <string name="rdp_encrypted">RDP is encrypted. The first connection shows the server\'s certificate to compare.</string>
     <string name="vnc_username">Most VNC servers have none.</string>
-    <string name="the_way_there">The way there</string>
+    <string name="the_way_there">Connection</string>
     <string name="desktop_ask_password">Leave it empty to be asked when you connect.</string>
     <string name="share_clipboard">Share copied text with the desktop</string>
     <string name="view_only">Only watch, send no keys or taps</string>
@@ -359,7 +359,7 @@
     <string name="desktop_use_touch">Touch the desktop directly</string>
     <string name="desktop_use_touchpad">Use the screen as a touchpad</string>
     <string name="desktop_type_clipboard">Type the copied text</string>
-    <string name="desktop_send_clipboard">Copy the text to the desktop\'s clipboard</string>
+    <string name="desktop_send_clipboard">Send to the desktop\'s clipboard</string>
     <string name="desktop_fit">Fit the desktop to this screen</string>
     <string name="desktop_show_all">Show the whole desktop</string>
     <string name="desktop_gestures">Gestures</string>

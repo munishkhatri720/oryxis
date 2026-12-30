@@ -1,5 +1,7 @@
 package dev.oryxisandroid
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -14,6 +16,7 @@ import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.MobileException
 import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.SyncListener
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -84,5 +87,13 @@ class EngineTest {
             if (System.nanoTime() > deadline) throw AssertionError(refusal.message, refusal)
             Thread.sleep(3000)
         }
+    }
+
+    /** The order in which a remote desktop's pixels are copied to a bitmap. */
+    @Test
+    fun aBitmapKeepsRedFirst() {
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(byteArrayOf(10, 80, 120, -1)))
+        assertEquals(Color.rgb(10, 80, 120), bitmap.getPixel(0, 0))
     }
 }
