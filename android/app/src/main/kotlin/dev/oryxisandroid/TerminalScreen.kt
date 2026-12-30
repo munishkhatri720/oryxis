@@ -181,7 +181,7 @@ private fun Bar(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit) 
         }
         if (ui.tabs.size > 1) {
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(6.dp)) {
-                ui.tabs.forEach { TabChip(it, ui.latest(it.host), it === tab) { model.show(it) } }
+                ui.tabs.forEach { TabChip(it, ui.latest(it.host), it.name(ui), it === tab) { model.show(it) } }
             }
         } else {
             val host = ui.latest(tab.host)
@@ -191,7 +191,7 @@ private fun Bar(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit) 
                 HostIcon(host, 32.dp)
                 Column {
                     Text(
-                        host.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        tab.name(ui), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -214,7 +214,7 @@ private fun Bar(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit) 
     }
 
 @Composable
-private fun TabChip(tab: Tab, host: Host, isFront: Boolean, onClick: () -> Unit) {
+private fun TabChip(tab: Tab, host: Host, name: String, isFront: Boolean, onClick: () -> Unit) {
     val status by tab.status.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val place = remember { BringIntoViewRequester() }
@@ -232,7 +232,7 @@ private fun TabChip(tab: Tab, host: Host, isFront: Boolean, onClick: () -> Unit)
     ) {
         HostIcon(host, 22.dp)
         Text(
-            host.label,
+            name,
             Modifier.widthIn(max = 140.dp),
             when {
                 status is Tab.Status.Ended -> colors.onSurfaceVariant.copy(alpha = 0.7f)

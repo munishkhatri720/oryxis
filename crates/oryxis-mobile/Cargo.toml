@@ -35,6 +35,7 @@ uniffi = { version = "0.33", features = ["tokio"] }
 async-trait = "0.1"
 alacritty_terminal = { workspace = true }
 chrono = { workspace = true }
+regex = { workspace = true }
 rustls = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

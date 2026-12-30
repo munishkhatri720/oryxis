@@ -160,6 +160,7 @@ private fun PageScreen(page: Page, ui: UiState, model: AppModel) {
         is Page.Desktop -> DesktopScreen(page.desktop, model)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
         is Page.Monitor -> MonitorScreen(page.monitor, ui, back)
+        is Page.Containers -> ContainersScreen(page.containers, ui, model, back)
         is Page.RunSnippet -> RunSnippet(page.snippet, ui, model, back)
         Page.TerminalLook -> TerminalLook(ui, model, back)
         Page.SshConfig -> SshConfigImport(ui, model, back)

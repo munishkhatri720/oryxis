@@ -55,6 +55,11 @@ fn spawn(dir: &Path, port: u16) -> Child {
 
 impl Server {
     pub fn start(authorized: &str) -> Self {
+        Self::start_with(authorized, "")
+    }
+
+    /// `options` are more lines for its configuration.
+    pub fn start_with(authorized: &str, options: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         host_key(dir.path());
@@ -63,7 +68,7 @@ impl Server {
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {0}/host_key\nAuthorizedKeysFile {0}/authorized_keys\n\
              PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\n\
              AcceptEnv ORYXIS_*\n\
-             Subsystem sftp internal-sftp\n",
+             Subsystem sftp internal-sftp\n{options}\n",
             dir.path().display()
         );
         std::fs::write(dir.path().join("sshd_config"), config).unwrap();

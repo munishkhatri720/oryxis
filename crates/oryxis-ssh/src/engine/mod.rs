@@ -19,6 +19,7 @@ mod connect;
 mod dial_clock;
 mod errors;
 mod exec;
+mod exec_stream;
 mod forwarding;
 mod handler;
 mod held_agent;
@@ -35,6 +36,7 @@ mod tunnel;
 mod terminfo;
 
 pub use errors::*;
+pub use exec_stream::{shell_word, ExecChunk, ExecStream};
 pub use forwarding::*;
 pub use monitor_conn::MonitorConn;
 pub use net_quality::{NetQuality, NetQualitySnapshot};

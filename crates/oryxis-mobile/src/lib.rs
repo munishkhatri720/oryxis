@@ -10,6 +10,7 @@ mod activity;
 mod android;
 mod appearance;
 mod backup;
+mod containers;
 mod desktop;
 mod dial;
 mod error;
@@ -35,6 +36,11 @@ pub use activity::ShellActivity;
 pub use backup::{
     backup_folder_typed, new_repository_page, new_token_page, suggest_passphrase, BackupAccount, BackupProblem,
     BackupStatus, RecoverySheet,
+};
+pub use containers::{
+    Container, ContainerAccess, ContainerAction, ContainerDetails, ContainerHealth, ContainerHost, ContainerImage,
+    ContainerLoad, ContainerLogs, ContainerMount, ContainerNetwork, ContainerState, ContainerStorage, ContainerTool,
+    ContainerVolume, LogChanges, LogEnd, LogFilter, LogLevel, LogLine, LogListener,
 };
 pub use desktop::{
     DesktopButton, DesktopChanges, DesktopKind, DesktopListener, DesktopModifiers, DesktopPointer, DesktopSession,
