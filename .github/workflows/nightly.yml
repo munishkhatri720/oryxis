@@ -63,7 +63,9 @@ env:
   ORYXIS_GIT_SHA: ${{ github.sha }}
 
 jobs:
+  # A fork has neither the keys nor the mirror for a nightly.
   build-linux-x86:
+    if: github.repository == 'wilsonglasser/oryxis'
     name: Linux x86_64
     runs-on: ubuntu-22.04
     steps:
@@ -142,6 +144,7 @@ jobs:
             oryxis-nightly-linux-x86_64.deb
 
   build-linux-arm:
+    if: github.repository == 'wilsonglasser/oryxis'
     name: Linux ARM64
     runs-on: ubuntu-22.04-arm
     steps:
@@ -211,6 +214,7 @@ jobs:
             oryxis-nightly-linux-aarch64.deb
 
   build-macos:
+    if: github.repository == 'wilsonglasser/oryxis'
     name: macOS ${{ matrix.label }}
     runs-on: macos-latest
     # Intel (issue #283) is cross-compiled on the Apple Silicon runner
@@ -303,6 +307,7 @@ jobs:
             oryxis-nightly-macos-${{ matrix.arch }}.dmg
 
   build-windows-x86:
+    if: github.repository == 'wilsonglasser/oryxis'
     name: Windows x86_64
     runs-on: windows-latest
     steps:
@@ -338,6 +343,7 @@ jobs:
             oryxis-nightly-windows-x86_64.exe
 
   build-windows-arm:
+    if: github.repository == 'wilsonglasser/oryxis'
     name: Windows ARM64
     runs-on: windows-latest
     steps:

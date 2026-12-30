@@ -17,7 +17,9 @@ env:
   ORYXIS_SIGNALING_TOKEN: ${{ secrets.ORYXIS_SIGNALING_TOKEN }}
 
 jobs:
+  # A push to a fork is checked where it was made.
   check:
+    if: github.event_name == 'pull_request' || github.repository == 'wilsonglasser/oryxis'
     name: Check & Test
     runs-on: ubuntu-latest
     steps:
@@ -71,6 +73,7 @@ jobs:
   # password and a refused certificate fail as themselves. Its own job so
   # the server's build stays out of the compile gate's cache.
   rdp:
+    if: github.event_name == 'pull_request' || github.repository == 'wilsonglasser/oryxis'
     name: RDP client
     runs-on: ubuntu-latest
     steps:
@@ -191,6 +194,7 @@ jobs:
   # No network by design (see the note in font-pack.ice), and every test
   # runs on a freshly wiped sandbox HOME, never the runner's own.
   e2e:
+    if: github.event_name == 'pull_request' || github.repository == 'wilsonglasser/oryxis'
     name: Headless E2E (${{ matrix.shard }}/3)
     runs-on: ubuntu-latest
     strategy:

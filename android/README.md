@@ -3,6 +3,14 @@
 An Android client for Oryxis vaults. The interface is Kotlin and Compose;
 the vault, the crypto and SSH are the desktop's own Rust crates, reached
 through `crates/oryxis-mobile` (UniFFI). Not an official Oryxis release.
+[What changed](CHANGELOG.md)
+
+<p>
+  <img src="screenshots/hosts.png" width="200" alt="The list of hosts, in groups, with the logos of their systems">
+  <img src="screenshots/containers.png" width="200" alt="The containers of a server, by project">
+  <img src="screenshots/storage.png" width="200" alt="The buckets of an object storage">
+  <img src="screenshots/locked.png" width="200" alt="The locked app, with one button to unlock">
+</p>
 
 **State:** hosts with groups, search, jump hosts, keys, identities and
 snippets; a terminal with tabs, an extra key row, selection and pinch zoom;
@@ -265,34 +273,30 @@ keytool -genkeypair -keystore ~/oryxis-mobile.jks -alias oryxis \
 **Keep a copy of the file and its password in a safe place.** Without them, no
 later release can update the app on anybody's phone.
 
-The workflow `android-release.yml` reads them from the repository's Actions
-secrets (*Settings > Secrets and variables > Actions*, or `gh`, which asks for
-each value it is not given):
+The workflow *Release the Android app* reads them from the repository's Actions
+secrets: *Settings > Secrets and variables > Actions > New repository secret*,
+or `gh`, which asks for each value it is not given:
 
 ```bash
-base64 < ~/oryxis-mobile.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R <owner>/<repository>
+base64 -w0 < ~/oryxis-mobile.jks | gh secret set ANDROID_KEYSTORE_BASE64 -R <owner>/<repository>
 gh secret set ANDROID_KEYSTORE_PASSWORD -R <owner>/<repository>
 gh secret set ANDROID_KEY_ALIAS -R <owner>/<repository>     # oryxis
 gh secret set ANDROID_KEY_PASSWORD -R <owner>/<repository>  # only if the key has a password of its own
 ```
 
 `-R` matters in a fork: without it `gh` may pick the repository it was forked
-from. To try the key, run *Release the Android app* under *Actions* on a branch. It
-leaves the signed APK as an artifact and publishes nothing.
+from. With a key of your own, put the SHA-256 of its certificate (`keytool -list
+-v -keystore ~/oryxis-mobile.jks`) into `CERTIFICATE` at the top of the
+workflow. It refuses every other key, since phones would refuse the update.
 
-To cut a release, raise `versionCode` and `versionName` in
-`app/build.gradle.kts`, commit and push, then tag that commit with
-`android-v` and the versionName:
+To cut a release:
 
-```bash
-git tag android-v0.9.0
-git push origin android-v0.9.0
-gh workflow run android-release.yml --ref android-v0.9.0 -R <owner>/<repository>
-```
-
-The workflow refuses a tag that does not match, and puts the APK and its
-SHA-256 on a GitHub release. Its log shows the fingerprint of the certificate,
-which is the one that `keytool -list -v -keystore ~/oryxis-mobile.jks` prints.
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts`, and write
+   what is new under that version in `CHANGELOG.md`.
+2. Under *Actions > Release the Android app*, choose *Run workflow*. It builds
+   and signs the APK, makes the tag `android-v<version>`, and publishes both the
+   APK and its SHA-256. With *Publish* off it leaves the signed APK as an artifact
+   of the run, and publishes nothing.
 
 To sign on your computer instead, name the key in the environment, or in
 `~/.gradle/gradle.properties`. Without it the release comes out unsigned:

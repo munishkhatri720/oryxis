@@ -1,9 +1,10 @@
 name: Release the Android app
 
-# Run by hand on a tag such as `android-v0.9.0`, it builds, signs and publishes
-# the app with that versionName as a GitHub release. Run on a branch, it leaves
-# the signed APK as an artifact of the run instead. android/README.md says
-# which secrets it needs and how to make the key.
+# Started by hand, under Actions: builds the APK, signs it, and publishes it as
+# a GitHub release with the tag `android-v<versionName>`, which it makes at the
+# commit it ran on. Without "Publish" it only leaves the signed APK as an
+# artifact of the run. The version stands in android/app/build.gradle.kts, the
+# notes in android/CHANGELOG.md. android/README.md says which secrets it needs.
 #
 # The actions are named by commit: a tag can be moved, and what they do ends up
 # in the app that is signed.
@@ -14,6 +15,11 @@ name: Release the Android app
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a GitHub release (off = only build and sign the APK)
+        type: boolean
+        default: true
 
 concurrency:
   group: android-release-${{ github.ref }}
@@ -24,6 +30,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   NDK: 28.2.13676358
+  # Of the key that signed the earlier releases. Anyone can read it from an APK.
+  CERTIFICATE: 78e7ffe64369bdf36a30e2f03cc7bcaacbd90e02993d462bcd93d57f0dde23fb
   # A library server sometimes answers "too many requests": ask it again for
   # about two minutes, not for half a second.
   GRADLE_OPTS: >-
@@ -55,8 +63,11 @@ jobs:
             echo "::error::Not set in this repository's Actions secrets: ${missing[*]}. See android/README.md, Release."
             exit 1
           fi
-      - name: Check the tag against the version
+      - name: Check the version
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           set -euo pipefail
           version=$(sed -n 's/^ *versionName = "\([0-9A-Za-z.-]*\)"$/\1/p' android/app/build.gradle.kts)
@@ -64,9 +75,16 @@ jobs:
             echo "::error::No versionName found in android/app/build.gradle.kts"
             exit 1
           fi
-          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "android-v$version" ]; then
-            echo "::error::The app says versionName $version, so its tag is android-v$version"
-            exit 1
+          if [ "$PUBLISH" = true ]; then
+            if [ -n "$(git ls-remote origin "refs/tags/android-v$version")" ] || gh release view "android-v$version" > /dev/null 2>&1; then
+              echo "::error::Version $version is released already. Raise versionCode and versionName in android/app/build.gradle.kts first."
+              exit 1
+            fi
+            awk -v v="## $version" '$0 == v { on = 1; next } /^## / { on = 0 } on' android/CHANGELOG.md > notes.md
+            if ! grep -q '[^[:space:]]' notes.md; then
+              echo "::error::android/CHANGELOG.md says nothing about $version"
+              exit 1
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -124,8 +142,12 @@ jobs:
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
             --v4-signing-enabled false --out "signed/$apk" unsigned/app-release-unsigned.apk
           "$tools/zipalign" -c -P 16 4 "signed/$apk"
-          # The certificate's fingerprint, to compare with the keystore's.
-          "$tools/apksigner" verify --print-certs "signed/$apk"
+          "$tools/apksigner" verify --print-certs "signed/$apk" | tee certs.txt
+          # With another key the phones that have the app refuse the update.
+          if ! grep -q "certificate SHA-256 digest: $CERTIFICATE\$" certs.txt; then
+            echo "::error::This is not the key of the earlier releases. With a key of your own, change CERTIFICATE in this workflow."
+            exit 1
+          fi
           cd signed
           sha256sum "$apk" | tee "$apk.sha256"
       - name: Remove the keystore
@@ -139,12 +161,13 @@ jobs:
 
   publish:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/android-v')
+    if: inputs.publish
     runs-on: ubuntu-latest
     needs: [build, sign]
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: oryxis-android-release
@@ -156,8 +179,15 @@ jobs:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
+          {
+            echo "An SSH client for Android phones that opens and syncs the same encrypted vault as the Oryxis desktop app. It is an unofficial client, not a release of the Oryxis project."
+            echo
+            echo "For arm64 phones with Android 10 or newer. [How to install it]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/android-v$VERSION/android/README.md#install)"
+            echo
+            echo "### New in $VERSION"
+            awk -v v="## $VERSION" '$0 == v { on = 1; next } /^## / { on = 0 } on' android/CHANGELOG.md
+            echo "SHA-256 of the signing certificate: \`$CERTIFICATE\`"
+          } > notes.md
           # "Latest" is the desktop app's: its updater and the website ask for it.
-          gh release create "$GITHUB_REF_NAME" signed/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
-            --title "Oryxis for Android $VERSION" \
-            --notes "An unofficial Android client for Oryxis vaults, not a release of the Oryxis project.
-          For phones with Android 10 or newer (arm64). \`android/README.md\` says how to install it."
+          gh release create "android-v$VERSION" signed/* --target "$GITHUB_SHA" --latest=false \
+            --title "Oryxis for Android $VERSION" --notes-file notes.md

@@ -16,7 +16,7 @@
   <a href="https://github.com/wilsonglasser/oryxis/actions/workflows/ci.yml"><img src="https://github.com/wilsonglasser/oryxis/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/wilsonglasser/oryxis/releases/latest"><img src="https://img.shields.io/github/v/release/wilsonglasser/oryxis?color=green" alt="Release"></a>
   <a href="https://github.com/wilsonglasser/oryxis/releases"><img src="https://img.shields.io/github/downloads/wilsonglasser/oryxis/total?color=blue" alt="Downloads"></a>
-  <img src="https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows-blue" alt="Platforms">
+  <img src="https://img.shields.io/badge/platforms-linux%20%7C%20macos%20%7C%20windows%20%7C%20android-blue" alt="Platforms">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="License"></a>
   <a href="https://oryxis.app"><img src="https://img.shields.io/badge/website-oryxis.app-3CBBB1" alt="Website"></a>
   <a href="https://ko-fi.com/wilsonglasser"><img src="https://img.shields.io/badge/Ko--fi-Support%20me-ff5e5b?logo=ko-fi&logoColor=white" alt="Ko-fi"></a>
@@ -26,6 +26,11 @@
 <p align="center">
   <img src="resources/screen_1.gif" width="720" alt="Oryxis in action: connecting, running snippets, browsing SFTP">
 </p>
+
+> **This is a fork that adds an Android app.** Oryxis itself is the work of
+> [wilsonglasser/oryxis](https://github.com/wilsonglasser/oryxis), where the desktop
+> app is made and released. The [Android app](#android) is unofficial and only
+> found here.
 
 ## What is Oryxis?
 
@@ -48,7 +53,34 @@ native**.
 | SFTP | Dual-pane GUI **and** an interactive console | Paid plan | CLI only | Basic panel |
 | Price | Free | Free tier + subscription | Free | Free |
 
-## Install
+## Android
+
+<p align="center">
+  <img src="android/screenshots/hosts.png" width="180" alt="The list of hosts on a phone">
+  <img src="android/screenshots/containers.png" width="180" alt="The containers of a server on a phone">
+  <img src="android/screenshots/storage.png" width="180" alt="An object storage on a phone">
+  <img src="android/screenshots/locked.png" width="180" alt="The locked app on a phone">
+</p>
+
+A native app for phones, in Kotlin and Compose on top of the same Rust engine.
+It opens the same encrypted vault and syncs with the desktop app.
+
+- **Shells** over SSH, Mosh and Telnet, with jump hosts, keys, snippets and port forwards.
+- **Files** over SFTP, with copying between hosts, and S3 object storage.
+- **Remote desktops** over VNC and RDP.
+- **Servers:** live numbers, Docker and Podman containers with filtered live logs, and sharing a service for a while through `cloudflared`.
+- **No app password:** it opens with your fingerprint, face or phone PIN.
+- **Encrypted backup** in GitHub, Google Drive, OneDrive or Dropbox, and end-to-end encrypted sync with your other devices.
+
+**Install:** take the `.apk` from the newest *Oryxis for Android* under
+[Releases](https://github.com/munishkhatri720/oryxis/releases). It needs an arm64
+phone with Android 10 or newer. The [Android guide](android/README.md) has
+the details, how to build it, and how to release it.
+
+> Set up the backup in the app. Only your phone can open its vault: without a
+> backup, everything in it is lost with the phone or its screen lock.
+
+## Install the desktop app
 
 **Windows**
 
