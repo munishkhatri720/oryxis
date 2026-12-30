@@ -67,13 +67,15 @@ class Pace {
  *  to do by itself. */
 fun copying(transfers: List<Pair<Transfer, Transfer.Status>>): Copying? {
     val left = transfers.filter { (_, status) ->
-        status is Transfer.Status.Running || status == Transfer.Status.Waiting || status == Transfer.Status.Counting
+        status is Transfer.Status.Running || status is Transfer.Status.Working || status == Transfer.Status.Waiting ||
+            status == Transfer.Status.Counting
     }
     // The one that has its turn: the others wait behind it.
     val (current, _) = left.find { it.second != Transfer.Status.Waiting } ?: left.firstOrNull() ?: return null
     // The size of a folder is not known before it was looked through.
     val known = left.none { (transfer, status) ->
-        status == Transfer.Status.Counting || status == Transfer.Status.Waiting && transfer.size == 0L
+        status == Transfer.Status.Counting || status is Transfer.Status.Working ||
+            status == Transfer.Status.Waiting && transfer.size == 0L
     }
     return Copying(
         left.size, current.upload, current.name,
@@ -83,16 +85,16 @@ fun copying(transfers: List<Pair<Transfer, Transfer.Status>>): Copying? {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-fun copying(browsers: Flow<List<Browser>>): Flow<Copying?> = browsers.distinctUntilChanged()
+fun copying(places: Flow<List<TransferQueue>>): Flow<Copying?> = places.distinctUntilChanged()
     .flatMapLatest { all -> together(all.map { it.transfers }) { it.flatten() } }
     .flatMapLatest { all -> together(all.map { transfer -> transfer.status.map { transfer to it } }, ::copying) }
     .distinctUntilChanged()
 
 /** Tells what came of the copies each time the last of them ends. */
 @OptIn(ExperimentalCoroutinesApi::class)
-suspend fun watchCopies(browsers: Flow<List<Browser>>, tell: (CopyEnd) -> Unit) {
+suspend fun watchCopies(places: Flow<List<TransferQueue>>, tell: (CopyEnd) -> Unit) {
     val began = LinkedHashSet<Transfer>()
-    browsers.distinctUntilChanged()
+    places.distinctUntilChanged()
         .flatMapLatest { all -> together(all.map { it.transfers }) { it.flatten() } }
         .flatMapLatest { all -> together(all.map { transfer -> transfer.status.map { transfer to it } }) { it } }
         .collect { all -> copyEnd(all, began)?.let(tell) }

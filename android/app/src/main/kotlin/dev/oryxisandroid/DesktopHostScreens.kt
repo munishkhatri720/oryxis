@@ -156,7 +156,7 @@ fun EditDesktop(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, c
 }
 
 @Composable
-private fun Setting(name: String, on: Boolean, onChange: (Boolean) -> Unit) =
+internal fun Setting(name: String, on: Boolean, onChange: (Boolean) -> Unit) =
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(Space.gap), Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f))
         Switch(on, onChange, Modifier.semantics { contentDescription = name })

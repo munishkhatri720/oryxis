@@ -140,7 +140,7 @@ private val Usage.share get() = if (total == 0uL) 0f else (used.toDouble() / tot
 private fun percent(value: Float) = "%.0f %%".format(value)
 
 @Composable
-private fun Tile(name: String, headline: String?, content: @Composable ColumnScope.() -> Unit) = FormSection {
+internal fun Tile(name: String, headline: String?, content: @Composable ColumnScope.() -> Unit) = FormSection {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
         headline?.let { Text(it, style = MaterialTheme.typography.headlineSmall) }
@@ -155,7 +155,7 @@ private fun Rate(color: Color, text: String) = Row(Modifier, Arrangement.spacedB
 }
 
 @Composable
-private fun Meter(name: String, share: Float, note: String) = Column(Modifier, Arrangement.spacedBy(4.dp)) {
+internal fun Meter(name: String, share: Float, note: String) = Column(Modifier, Arrangement.spacedBy(4.dp)) {
     Row(Modifier, Arrangement.spacedBy(Space.gap)) {
         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
         Hint(note)

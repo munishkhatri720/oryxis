@@ -73,11 +73,12 @@ private enum class Place(@StringRes val title: Int, @DrawableRes val icon: Int) 
     // Behind the three dots.
     Keys(R.string.keys, R.drawable.ic_key),
     Forwards(R.string.forwards, R.drawable.ic_forward),
+    Storage(R.string.object_storage, R.drawable.ic_bucket),
     Settings(R.string.settings, R.drawable.ic_settings);
 
     companion object {
         val tabs = listOf(Hosts, Sessions, Snippets)
-        val others = listOf(Keys, Forwards, Settings)
+        val others = listOf(Keys, Forwards, Storage, Settings)
     }
 }
 
@@ -159,6 +160,8 @@ private fun PageScreen(page: Page, ui: UiState, model: AppModel) {
         is Page.EditDesktop -> EditDesktop(page.host, ui, model, back, page.copyOf)
         is Page.Desktop -> DesktopScreen(page.desktop, model)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
+        is Page.EditStorage -> EditStorage(page.account, ui, model, back)
+        is Page.Storage -> StorageScreen(page.storage, model, back)
         is Page.Monitor -> MonitorScreen(page.monitor, ui, back)
         is Page.RunSnippet -> RunSnippet(page.snippet, ui, model, back)
         Page.TerminalLook -> TerminalLook(ui, model, back)
@@ -272,6 +275,7 @@ private fun Other(place: Place, ui: UiState, model: AppModel, onBack: () -> Unit
             when (place) {
                 Place.Keys -> AddKeyMenu(model)
                 Place.Forwards -> if (ui.library.forwards.isNotEmpty()) AddButton { model.show(Page.EditForward(null)) }
+                Place.Storage -> if (ui.library.storages.isNotEmpty()) AddButton { model.show(Page.EditStorage(null)) }
                 else -> Unit
             }
         },
@@ -282,6 +286,7 @@ private fun Other(place: Place, ui: UiState, model: AppModel, onBack: () -> Unit
             when (place) {
                 Place.Keys -> Keys(ui, model)
                 Place.Forwards -> Forwards(ui, model)
+                Place.Storage -> Storages(ui, model)
                 else -> SettingsList(ui, model)
             }
         }

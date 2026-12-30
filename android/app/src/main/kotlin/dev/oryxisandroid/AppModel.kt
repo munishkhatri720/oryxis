@@ -63,6 +63,8 @@ import uniffi.oryxis_mobile.SavedProxy
 import uniffi.oryxis_mobile.ShellActivity
 import uniffi.oryxis_mobile.Snippet
 import uniffi.oryxis_mobile.SnippetDraft
+import uniffi.oryxis_mobile.StorageAccount
+import uniffi.oryxis_mobile.StorageDraft
 import uniffi.oryxis_mobile.SyncListener
 import uniffi.oryxis_mobile.SyncSettings
 import uniffi.oryxis_mobile.SyncStatus
@@ -84,6 +86,8 @@ sealed interface Page {
     data class EditSnippet(val snippet: Snippet?) : Page
     data class EditForward(val rule: Forward?) : Page
     data class Files(val browser: Browser) : Page
+    data class EditStorage(val account: StorageAccount?) : Page
+    data class Storage(val storage: dev.oryxisandroid.Storage) : Page
     data class Monitor(val monitor: dev.oryxisandroid.Monitor) : Page
     data class RunSnippet(val snippet: Snippet) : Page
     data object TerminalLook : Page
@@ -125,6 +129,7 @@ data class Library(
     val forwards: List<Forward> = emptyList(),
     val proxies: List<SavedProxy> = emptyList(),
     val themes: List<TerminalColors> = emptyList(),
+    val storages: List<StorageAccount> = emptyList(),
 )
 
 /** Where the vault is kept besides this phone. */
@@ -164,6 +169,8 @@ data class UiState(
     /** The port forwards that were turned on, by their rule. */
     val forwards: Map<String, ForwardRun> = emptyMap(),
     val desktops: List<Desktop> = emptyList(),
+    /** The object storages that were opened. */
+    val storages: List<Storage> = emptyList(),
 )
 
 /** Lives as long as the process. Called on the main thread. */
@@ -215,7 +222,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     /** What the notification of the open connections tells. */
     val live: Flow<LiveStatus> =
         combine(
-            open, copying(state.map { it.browsers }), lost, state.map { it.phase }.distinctUntilChanged(),
+            open, copying(state.map { it.browsers + it.storages }), lost, state.map { it.phase }.distinctUntilChanged(),
             combine(copied, doing, ::Pair),
         ) { hosts, copying, lost, phase, (copied, doing) ->
             // Locked, the app shows nothing of the vault, there neither.
@@ -234,7 +241,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     init {
         scope.launch {
-            watchCopies(state.map { it.browsers }) { end ->
+            watchCopies(state.map { it.browsers + it.storages }) { end ->
                 if (leftAt == null) return@watchCopies
                 copied.value = end
                 scope.launch {
@@ -283,9 +290,10 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         vault.lock()
         hearNetwork(false)
         state.value.browsers.forEach(Browser::forgetUnfinished)
+        val busy = state.value.storages.filter(Storage::locked)
         state.update {
             it.copy(
-                phase = Phase.Locked, library = Library(), copies = null, account = null, offer = null,
+                phase = Phase.Locked, storages = busy, library = Library(), copies = null, account = null, offer = null,
                 // A remote desktop is there again after the unlock.
                 page = it.page as? Page.Desktop, error = null,
             )
@@ -464,7 +472,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private fun refresh() {
         val library = Library(
             vault.hosts(), vault.groups(), vault.keys(), vault.identities(), vault.snippets(), vault.knownServers(),
-            vault.forwards(), vault.proxies(), vault.terminalThemes(),
+            vault.forwards(), vault.proxies(), vault.terminalThemes(), vault.storageAccounts(),
         )
         state.update { it.copy(library = library) }
         dress()
@@ -738,8 +746,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     }
 
     /** Stop the copies that are not done; the connections stay. */
-    fun cancelTransfers() = state.value.browsers.forEach { browser ->
-        browser.transfers.value.filter { copying(listOf(it to it.status.value)) != null }.forEach(browser::drop)
+    fun cancelTransfers() = state.value.run { browsers + storages }.forEach { place ->
+        place.transfers.value.filter { copying(listOf(it to it.status.value)) != null }.forEach(place::drop)
     }
 
     fun disconnectAll() {
@@ -747,6 +755,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.browsers.forEach { it.close() }
         state.value.forwards.values.forEach { it.stop() }
         state.value.desktops.forEach { it.disconnect() }
+        state.value.storages.forEach { it.close() }
         cancelSignIn()
     }
 
@@ -794,6 +803,48 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun stop(rule: Forward) {
         state.value.forwards[rule.id]?.stop()
+    }
+
+    // Object storage.
+
+    /** Keep the account, once it [test]ed well. */
+    fun save(draft: StorageDraft, test: Boolean) = work {
+        if (test) vault.testStorage(draft)
+        val id = vault.saveStorageAccount(draft)
+        refresh()
+        vault.syncSoon()
+        val account = state.value.library.storages.find { it.id == id }
+        withContext(Dispatchers.Main) { state.value.storages.find { it.account.id == id }?.let { open -> account?.let(open::changed) } }
+        state.update { it.copy(page = null) }
+    }
+
+    fun delete(account: StorageAccount) = edit {
+        vault.deleteStorageAccount(account.id)
+        state.value.storages.filter { it.account.id == account.id }.forEach(Storage::close)
+        state.update { it.copy(storages = it.storages.filter { open -> open.account.id != account.id }) }
+    }
+
+    fun open(account: StorageAccount) {
+        val id = account.id
+        val open = state.value.storages.find { it.account.id == id }
+        // It may have been edited on another device.
+        open?.changed(account)
+        val storage = open ?: Storage(
+            account, app, scope,
+            StorageKeeper(
+                { vault.openStorage(id) }, { vault.storageUsage(id) }, { vault.keepStorageUsage(id, it) },
+                { vault.forgetStorageUsage(id, it) },
+            ),
+        ) {
+            try {
+                SessionService.start(app)
+            } catch (_: IllegalStateException) {
+                // Not from the background: it goes on for as long as it may.
+            }
+        }
+        if (open == null) state.update { it.copy(storages = it.storages + storage) }
+        show(Page.Storage(storage))
+        storage.enter()
     }
 
     // Remote desktops.

@@ -15,7 +15,8 @@ copying between hosts; local, remote and SOCKS port forwards. Shells over SSH,
 Mosh or Telnet; remote desktops over VNC and RDP, directly or through an SSH
 host; live numbers of a server; per-host startup command, variables, agent
 forwarding and proxy; the desktop's terminal themes; snippets with variables,
-on several shells at once; hosts from an `~/.ssh/config`. Open connections and
+on several shells at once; hosts from an `~/.ssh/config`; the buckets and files of
+your S3 object storage. Open connections and
 copies show around the camera, on phones that do that.
 
 ## Install
@@ -111,6 +112,36 @@ certificate has to be one that a public authority signed, unless the host is
 set to accept any. That exception is never synced. Telnet has no files, no
 port forwards and no jump hosts.
 
+## Object storage
+
+*Object storage* in the menu keeps accounts of Amazon S3, Cloudflare R2,
+Backblaze B2, Wasabi, DigitalOcean Spaces, and of MinIO or anything else that
+speaks S3. It browses, searches, uploads and downloads files and folders,
+copies and moves them inside the storage, shares links that run out, and shows
+what a bucket holds and how it is set up.
+
+- **Keys.** Make an access key at the provider that may do no more than it has
+  to. One that may not list the buckets works with the bucket's name under
+  *Advanced*. For R2 make an *S3 API token*; for B2 an application key, as the
+  master key does not speak S3.
+- **Size.** S3 does not say how much a bucket holds, so *Measure* lists all of
+  it: a request for every 1000 objects. The last result stays on this phone.
+- **Large files** go up in parts, and a retry goes on with the missing ones.
+  Parts of an upload you give up are deleted. If the app is ended in the
+  middle, they stay: *Size and settings* shows them, and deletes those older
+  than a day.
+- **Links** last seven days at most, and nothing but a new key ends one sooner.
+- **Encryption.** An `http://` address works only after you agree to it. A
+  certificate has to be one that a public authority signed.
+- **Copies** keep the type, the metadata and the tags, but not permissions set
+  on a single object.
+- **Public or private** is told as far as the storage's S3 interface tells it.
+  R2 does not say there that a bucket is public through `r2.dev` or a domain.
+
+The accounts are sealed in the vault, and are part of its backup and sync. The
+desktop app does not show them, and passes them on unchanged. Their keys go to
+other devices only where the sync of secrets is on, as with passwords.
+
 ## Build
 
 Needs JDK 17 or newer, Rust, and the Android SDK (`ANDROID_HOME`):
@@ -181,6 +212,7 @@ A key with a password of its own needs `ORYXIS_KEY_PASSWORD` too.
 
 ```bash
 cargo test -p oryxis-mobile            # the engine, against a real sshd
+cargo test -p oryxis-s3                # object storage
 ./gradlew testDebugUnitTest            # the app, on this computer, against a real sshd
 ./gradlew connectedDebugAndroidTest    # the engine, on a device or emulator
 ./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest  # the same, minified as a release
@@ -189,6 +221,12 @@ cargo test -p oryxis-mobile            # the engine, against a real sshd
 The local tests need real servers (`apt install openssh-server mosh openssl
 tigervnc-standalone-server xterm xrdp xdotool
 x11-utils`) and leave pictures of the screens in
-`app/build/screens/`.
+`app/build/screens/`. The app's test of object storage starts a MinIO: put it on
+the `PATH` with `go install github.com/minio/minio@latest`. With one running, the
+engine is tested against it too:
+
+```bash
+ORYXIS_TEST_S3=http://127.0.0.1:9000 cargo test -p oryxis-s3 -p oryxis-mobile --test against_minio --test storage -- --include-ignored
+```
 
 Licensed under AGPL-3.0-or-later, like the rest of the repository.
