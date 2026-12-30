@@ -78,7 +78,7 @@ class ContainerLog(
     }
 
     /** Until it is cancelled, which ends it on the server as well. */
-    suspend fun run(host: ContainerHost, visible: StateFlow<Boolean>) = range.collectLatest { range ->
+    suspend fun run(host: ContainerHost, visible: StateFlow<Boolean>): Nothing = range.collectLatest { range ->
         shown.value = emptyList()
         waiting.value = 0
         ended.value = null

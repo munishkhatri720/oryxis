@@ -374,8 +374,9 @@ private fun Line(
     val nameColor = sourceColor(line.source.toInt())
     val text = remember(line, times, name, colors) {
         buildAnnotatedString {
-            if (times) line.time?.let { withStyle(SpanStyle(colors.onSurfaceVariant.copy(alpha = 0.75f))) { append(shortTime.format(Instant.ofEpochMilli(it))).append(' ') } }
-            if (name != null) withStyle(SpanStyle(nameColor, fontWeight = FontWeight.Bold)) { append(name).append(' ') }
+            val time = line.time?.takeIf { times }
+            if (time != null) withStyle(SpanStyle(colors.onSurfaceVariant.copy(alpha = 0.75f))) { append(shortTime.format(Instant.ofEpochMilli(time)) + " ") }
+            if (name != null) withStyle(SpanStyle(nameColor, fontWeight = FontWeight.Bold)) { append("$name ") }
             val start = length
             append(line.text)
             for ((from, to) in line.matches.chunked(2) { it[0].toInt() to it[1].toInt() }) {

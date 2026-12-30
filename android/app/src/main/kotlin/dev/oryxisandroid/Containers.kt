@@ -24,6 +24,7 @@ import uniffi.oryxis_mobile.ContainerLoad
 import uniffi.oryxis_mobile.ContainerState
 import uniffi.oryxis_mobile.ContainerStorage
 import uniffi.oryxis_mobile.Host
+import uniffi.oryxis_mobile.InternalException
 import uniffi.oryxis_mobile.MobileException
 
 /** The containers of a host, over a connection that lives as long as their page. */
@@ -167,6 +168,9 @@ class Containers(val host: Host, private val connect: suspend () -> ContainerHos
                 state.value = Tab.Status.Open
                 host?.let { use(it) }
             } catch (e: MobileException) {
+                state.value = Tab.Status.Ended(e.message)
+            } catch (e: InternalException) {
+                // A fault of the engine ends the page's connection, not the app.
                 state.value = Tab.Status.Ended(e.message)
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { host?.use { it.disconnect() } }

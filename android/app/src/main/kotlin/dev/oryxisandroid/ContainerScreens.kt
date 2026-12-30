@@ -72,7 +72,7 @@ import uniffi.oryxis_mobile.ContainerState
 import uniffi.oryxis_mobile.ContainerTool
 import uniffi.oryxis_mobile.ContainerVolume
 
-private enum class Shown { All, Running, Stopped }
+private enum class Which { All, Running, Stopped }
 
 private val Container.isUp
     get() = state == ContainerState.RUNNING || state == ContainerState.PAUSED || state == ContainerState.RESTARTING
@@ -155,7 +155,7 @@ private fun ContainerList(containers: Containers, model: AppModel, onBack: () ->
     val listed by containers.all.collectAsStateWithLifecycle()
     val loads by containers.loads.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
-    var shown by rememberSaveable { mutableStateOf(Shown.All) }
+    var shown by rememberSaveable { mutableStateOf(Which.All) }
     var removing by remember { mutableStateOf<Container?>(null) }
     val open = status == Tab.Status.Open
     val ready = access as? ContainerAccess.Ready
@@ -163,7 +163,7 @@ private fun ContainerList(containers: Containers, model: AppModel, onBack: () ->
     val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
     val found = all.filter { container ->
         val text = "${container.name} ${container.image} ${container.project.orEmpty()} ${container.ports.joinToString(" ")}".lowercase()
-        (shown == Shown.All || container.isUp == (shown == Shown.Running)) && words.all { it in text }
+        (shown == Which.All || container.isUp == (shown == Which.Running)) && words.all { it in text }
     }
     val groups = found.groupBy { it.project }.toSortedMap(compareBy({ it == null }, { it?.lowercase() }, { it }))
     val menu = if (!open || ready == null) emptyList() else buildList {
@@ -193,10 +193,10 @@ private fun ContainerList(containers: Containers, model: AppModel, onBack: () ->
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Space.page),
                     Arrangement.spacedBy(Space.small),
                 ) {
-                    val chip = @Composable { which: Shown, name: String -> FilterChip(shown == which, { shown = which }, { Text(name) }) }
-                    chip(Shown.All, stringResource(R.string.all_containers, all.size))
-                    chip(Shown.Running, stringResource(R.string.running_containers, up))
-                    chip(Shown.Stopped, stringResource(R.string.stopped_containers, all.size - up))
+                    val chip = @Composable { which: Which, name: String -> FilterChip(shown == which, { shown = which }, { Text(name) }) }
+                    chip(Which.All, stringResource(R.string.all_containers, all.size))
+                    chip(Which.Running, stringResource(R.string.running_containers, up))
+                    chip(Which.Stopped, stringResource(R.string.stopped_containers, all.size - up))
                 }
             }
             if (found.isEmpty()) {
@@ -294,15 +294,6 @@ private fun StateTile(container: Container) {
 }
 
 @Composable
-private fun healthName(health: ContainerHealth) = stringResource(
-    when (health) {
-        ContainerHealth.HEALTHY -> R.string.healthy
-        ContainerHealth.UNHEALTHY -> R.string.unhealthy
-        ContainerHealth.STARTING -> R.string.health_starting
-    },
-)
-
-@Composable
 private fun loadText(load: ContainerLoad): String {
     val context = LocalContext.current
     val memory = load.memory?.let { Formatter.formatShortFileSize(context, it.toLong().coerceAtLeast(0)) }
@@ -332,10 +323,10 @@ private fun ContainerRow(
         color = if (container.health == ContainerHealth.UNHEALTHY) colors.error else colors.onSurfaceVariant,
         maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
     )
-    val facts = listOfNotNull(load?.let { loadText(it) }, container.ports.joinToString().ifEmpty { null })
-    if (facts.isNotEmpty()) {
-        Text(facts.joinToString("  ·  "), color = colors.primary, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+    if (container.ports.isNotEmpty()) {
+        Text(container.ports.joinToString(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
     }
+    if (load != null) Text(loadText(load), color = colors.primary, maxLines = 1, style = MaterialTheme.typography.bodySmall)
 }
 
 private fun containerActions(container: Container, containers: Containers, model: AppModel, onRemove: () -> Unit) = buildList {
@@ -421,7 +412,7 @@ private fun ContainerPage(container: Container, containers: Containers, model: A
                 StateTile(container)
                 Column {
                     Text(container.status, style = MaterialTheme.typography.titleMedium)
-                    Hint(listOfNotNull(container.project, container.health?.let { healthName(it) }, containers.host.label).joinToString(" · "))
+                    Hint(listOfNotNull(container.project, containers.host.label).joinToString(" · "))
                 }
             }
         }
@@ -438,7 +429,7 @@ private fun ContainerPage(container: Container, containers: Containers, model: A
             section(R.string.right_now) { Text(loadText(load), style = MaterialTheme.typography.titleMedium) }
         }
         if (details == null) {
-            if (open) item { Waiting(stringResource(R.string.connecting, containers.host.hostname)) }
+            if (open) item { Waiting(stringResource(R.string.asking_server)) }
         } else {
             details(details, seen, model)
         }
@@ -458,7 +449,7 @@ private fun Fact(name: String, value: String, isCode: Boolean = false) = Column 
     Text(name, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
     SelectionContainer {
         Text(
-            value, fontFamily = if (isCode) FontFamily.Monospace else null, maxLines = 12, overflow = TextOverflow.Ellipsis,
+            value, fontFamily = if (isCode) FontFamily.Monospace else null, maxLines = if (isCode) 5 else 12, overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.bodyMedium,
         )
     }
@@ -536,7 +527,7 @@ private fun StoragePage(containers: Containers, onBack: () -> Unit) {
     ContainerScaffold(stringResource(R.string.storage), containers, onBack, if (free) again else emptyList()) {
         val now = storage
         if (now == null) {
-            if (!free) item { Waiting(stringResource(R.string.measuring)) }
+            if (!free) item { Waiting(stringResource(R.string.asking_server)) }
             return@ContainerScaffold
         }
         label { stringResource(R.string.images) }

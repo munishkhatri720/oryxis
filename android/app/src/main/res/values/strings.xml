@@ -606,9 +606,6 @@
     <string name="stopped_containers">Stopped %1$d</string>
     <string name="other_containers">Without a project</string>
     <string name="container_load">%1$s CPU · %2$s</string>
-    <string name="healthy">Healthy</string>
-    <string name="unhealthy">Unhealthy</string>
-    <string name="health_starting">Starting up</string>
     <string name="logs">Logs</string>
     <string name="logs_of">Logs of %1$s</string>
     <string name="open_shell">Open shell</string>
@@ -617,6 +614,7 @@
     <string name="restart">Restart</string>
     <string name="pause">Pause</string>
     <string name="unpause">Go on</string>
+    <string name="asking_server">Asking the server…</string>
     <string name="right_now">Right now</string>
     <string name="about_container">About</string>
     <string name="image">Image</string>
@@ -628,7 +626,6 @@
     <string name="restart_always">Always</string>
     <string name="restart_unless_stopped">Unless it was stopped</string>
     <string name="restart_on_failure">After a failure</string>
-    <string name="ports">Ports</string>
     <string name="networks">Networks</string>
     <string name="mounts">Volumes and folders</string>
     <string name="read_only">%1$s, read only</string>
@@ -661,8 +658,8 @@
     <string name="show_times">Times</string>
     <string name="stdout">Output</string>
     <string name="stderr">Error output</string>
-    <string name="begin_with">Begin with</string>
-    <string name="newest_lines">Newest %1$d lines</string>
+    <string name="begin_with">Begin with the last</string>
+    <string name="newest_lines">%1$d lines</string>
     <string name="not_older_than">Not older than</string>
     <string name="any_age">Any age</string>
     <string name="minutes_15">15 minutes</string>
