@@ -99,7 +99,7 @@ private fun SyncFields(draft: SyncSettings, onChange: (SyncSettings) -> Unit) {
 }
 
 @Composable
-private fun Toggle(name: Int, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+fun Toggle(name: Int, on: Boolean, onChange: (Boolean) -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(on, role = Role.Switch, onValueChange = onChange),
     Arrangement.SpaceBetween,
     Alignment.CenterVertically,

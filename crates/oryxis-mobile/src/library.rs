@@ -1,6 +1,7 @@
 //! What a vault holds besides hosts: keys, identities, snippets, groups
 //! and the servers it trusts.
 
+use oryxis_core::snippet_vars::{snippet_placeholders, substitute_snippet_vars};
 use oryxis_core::models::{self, Group};
 use oryxis_vault::{EcdsaCurveChoice, GenerateSpec, GeneratedKey, RsaBits};
 
@@ -54,6 +55,24 @@ pub struct Snippet {
     /// One command. A desktop snippet of several steps is shown here but
     /// neither run nor edited, which would lose its steps.
     pub simple: bool,
+    /// What to ask for before it runs. Empty when it has none.
+    #[uniffi(default = [])]
+    pub variables: Vec<SnippetVariable>,
+}
+
+/// `{name}` or `{name:value}` in a snippet's command.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SnippetVariable {
+    pub name: String,
+    /// The default, or what was typed.
+    pub value: String,
+}
+
+/// The command with its variables filled in.
+#[uniffi::export]
+pub fn fill_snippet(command: String, variables: Vec<SnippetVariable>) -> String {
+    let variables: Vec<_> = variables.into_iter().map(|v| (v.name, v.value)).collect();
+    substitute_snippet_vars(&command, &variables)
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -184,7 +203,16 @@ impl MobileVault {
             .unlocked()?
             .list_snippets()?
             .into_iter()
-            .map(|s| Snippet { simple: !s.has_steps(), id: s.id.to_string(), label: s.label, command: s.command })
+            .map(|s| Snippet {
+                simple: !s.has_steps(),
+                variables: snippet_placeholders(&s.command)
+                    .into_iter()
+                    .map(|(name, value)| SnippetVariable { name, value })
+                    .collect(),
+                id: s.id.to_string(),
+                label: s.label,
+                command: s.command,
+            })
             .collect())
     }
 

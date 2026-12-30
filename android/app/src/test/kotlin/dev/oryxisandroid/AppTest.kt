@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.core.os.BundleCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.children
+import androidx.lifecycle.Lifecycle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.ServerSocket
@@ -68,16 +70,19 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.oryxis_mobile.BackupAccount
+import uniffi.oryxis_mobile.EnvironmentVariable
 import uniffi.oryxis_mobile.FileKind
 import uniffi.oryxis_mobile.ForwardDirection
 import uniffi.oryxis_mobile.ForwardDraft
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
+import uniffi.oryxis_mobile.HostOptions
 import uniffi.oryxis_mobile.IdentityDraft
 import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.RemoteFile
+import uniffi.oryxis_mobile.ScreenCursorShape
 import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.TerminalKey
 
@@ -826,6 +831,185 @@ class AppTest {
         app.runOnUiThread { model.lock(byHand = true) }
         waitFor("no name with the vault locked") { "Test box" !in now().extras.toString() }
         service.destroy()
+    }
+
+    @Test
+    fun aServerIsWatchedWhileItsScreenIsOpen() = withHost { server ->
+        ofHost("Test box", "Monitor")
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        val monitor = (model.ui.value.page as Page.Monitor).monitor
+        waitFor("the rates") { monitor.samples.value.lastOrNull()?.cpuPercent != null }
+        app.onNodeWithText("Memory").assertExists()
+        waitFor("a graph") { monitor.samples.value.size > 6 }
+        picture("18-monitor")
+        app.runOnUiThread { model.settings.setAppearance(Appearance.Light) }
+        picture("18-monitor-light")
+
+        // Out of sight nothing is asked, and the screen's end is the connection's.
+        app.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
+        Thread.sleep(500)
+        shadowOf(Looper.getMainLooper()).idle()
+        val seen = monitor.samples.value.size
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
+        assertEquals(seen, monitor.samples.value.size)
+        app.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor("another look") { monitor.samples.value.size > seen }
+        assertEquals(1, server.connections())
+        app.runOnUiThread { model.lock() }
+        waitFor("the end of the connection") { server.connections() == 0 }
+    }
+
+    @Test
+    fun aHostKeepsItsOptionsThroughAnEdit() = withHost {
+        val box = model.ui.value.library.hosts.single()
+        val options = HostOptions(
+            startupCommand = "echo started-\$((1+1))", startupSnippet = null,
+            environment = listOf(EnvironmentVariable("LANG", "C.UTF-8")), agentForwarding = false, keepalive = 45u,
+            savedProxy = null, proxy = null, tags = listOf("web, public", "prod"), notes = "In the basement", color = 0x123456u, terminalTheme = "Nord",
+        )
+        fun save(name: String, options: HostOptions, id: String? = null) {
+            app.runOnUiThread {
+                model.save(
+                    HostDraft(
+                        id, name, box.hostname, box.port, box.username, HostAuth.AUTO, null,
+                        keyId = box.keyId, identityId = null, group = null, jumpHosts = emptyList(), options = options,
+                    ),
+                )
+            }
+            waitFor(name) { model.ui.value.library.hosts.any { it.label == name && it.options == options } && !model.ui.value.busy }
+        }
+        fun stored() = model.ui.value.library.hosts.first { it.id == box.id }
+        save("Test box", options, box.id)
+
+        ofHost("Test box", "Edit")
+        app.onNode(hasText("Name") and hasSetTextAction()).performTextReplacement("Renamed")
+        tap("Save")
+        waitFor("the new name") { stored().label == "Renamed" && model.ui.value.page == null }
+        assertEquals(options, stored().options)
+
+        ofHost("Renamed", "Edit")
+        app.onNodeWithText("Advanced").performScrollTo().performClick()
+        app.onNodeWithText("Tags").performScrollTo()
+        picture("24-options")
+        app.onNodeWithText("Forward the SSH agent").performScrollTo().performClick()
+        app.onNodeWithText("Turn it on only for servers you trust", substring = true).performScrollTo()
+        picture("24-options-more")
+        app.onNodeWithContentDescription("Blue").performScrollTo().performClick()
+        app.runOnUiThread { model.settings.setAppearance(Appearance.Light) }
+        picture("24-options-light")
+        tap("Save")
+        waitFor("the change") { stored().options.agentForwarding && model.ui.value.page == null }
+        assertEquals(options.copy(agentForwarding = true, color = 0x2F6FDEu), stored().options)
+
+        // Found by a tag and by a note, and first in a longer list once used.
+        val nothing = options.copy(startupCommand = null, environment = emptyList(), tags = emptyList(), notes = null)
+        for (n in 1..6) save("Box $n", nothing)
+        app.onNodeWithText("Recent").assertDoesNotExist()
+        for (word in listOf("public", "basement")) {
+            app.onNode(hasSetTextAction()).performTextReplacement(word)
+            app.waitForIdle()
+            app.onNodeWithText("Renamed").assertExists()
+            app.onNodeWithText("Box 1").assertDoesNotExist()
+        }
+        tap("Renamed")
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        waitFor("the startup command") { "\nstarted-2" in screenText() }
+        waitFor("the use") { stored().lastUsed != null }
+        goBack()
+        app.onNodeWithContentDescription("Clear the search").performClick()
+        app.onNodeWithText("Recent").assertExists()
+        picture("24-recent")
+    }
+
+    private fun openShell(): Tab {
+        tap("Test box")
+        app.waitForIdle()
+        waitFor("the shell or a question") {
+            model.ui.value.question != null || model.ui.value.current?.status?.value == Tab.Status.Open
+        }
+        if (model.ui.value.question != null) tap("Trust")
+        val tab = model.ui.value.current!!
+        waitFor("the shell") { tab.status.value == Tab.Status.Open }
+        return tab
+    }
+
+    @Test
+    fun aShellWearsTheChosenColours() = withHost {
+        val tab = openShell()
+        tab.text("PS1='$ '; clear; printf '\\e[31mred \\e[32mgreen \\e[34mblue\\e[0m\\n'\n")
+        waitFor("the text") { "\nred green blue" in "\n" + screenText() }
+        val before = tab.session.value!!.frame()
+        more("Terminal")
+        picture("25-look")
+        app.onNodeWithText("GitHub Light").performScrollTo().performClick()
+        app.onNodeWithText("Bar").performScrollTo().performClick()
+        repeat(4) { app.onNodeWithContentDescription("Larger text").performScrollTo().performClick() }
+        app.waitForIdle()
+        assertEquals(17f, model.settings.textSize.value)
+        picture("25-look-chosen")
+        goBack()
+        // Larger letters are fewer.
+        waitFor("the size") { tab.session.value!!.frame().cols < before.cols }
+        waitFor("the light screen") { tab.ground.value == 0xFFFFFFFF.toInt() }
+        assertTrue(WindowCompat.getInsetsController(app.activity.window, app.activity.window.decorView).isAppearanceLightStatusBars)
+        assertEquals(ScreenCursorShape.BAR, tab.session.value!!.frame().cursor!!.shape)
+        picture("25-shell")
+    }
+
+    @Test
+    fun aSnippetIsFilledInAndRunOnSeveralShells() = withHost {
+        app.runOnUiThread { model.save(SnippetDraft(null, "Greet", "echo {word:hello}-$((40+2)) {name}")) }
+        waitFor("the snippet") { model.ui.value.library.snippets.size == 1 && !model.ui.value.busy }
+        val one = openShell()
+        goBack()
+        val two = openShell()
+        app.onNodeWithContentDescription("Snippets").performClick()
+        app.waitForIdle()
+        tap("Greet")
+        waitFor("the form") { model.ui.value.page is Page.RunSnippet }
+        type("name", "everyone")
+        // The shell in front is chosen, and the other one is not.
+        app.onNodeWithText("echo hello-$((40+2)) everyone").assertExists()
+        app.onNodeWithText("Insert without running it").assertExists()
+        app.onAllNodesWithText("Test box").onFirst().performScrollTo().performClick()
+        app.onNodeWithText("Insert without running it").assertDoesNotExist()
+        picture("26-run")
+        tap("Run")
+        app.onNodeWithText("Run on 2 shells?").assertExists()
+        assertTrue("hello" !in screenText())
+        picture("26-question")
+        tap("Run")
+        for (tab in listOf(one, two)) {
+            app.runOnUiThread { model.show(tab) }
+            waitFor("the greeting") { "\nhello-42 everyone" in screenText() }
+        }
+    }
+
+    @Test
+    fun hostsComeFromAnSshConfig() {
+        createVaultWithoutBackup()
+        more("Settings")
+        app.onNodeWithText("Import from an SSH config").performScrollTo().performClick()
+        val file = Uri.parse("content://test/config")
+        val text = "Host *\n User nobody\nHost bastion\n HostName bastion.example.org\n User admin\n Port 2222\n" +
+            " IdentityFile ~/.ssh/work\nHost inner\n HostName 10.0.0.5\n ProxyJump bastion\n" +
+            "Host tunnel\n ProxyCommand cloudflared access ssh --hostname %h\n"
+        shadowOf(app.activity.contentResolver).registerInputStreamSupplier(file) { text.byteInputStream() }
+        app.onNodeWithText("Choose a file").performClick()
+        val asked = shadowOf(app.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, asked.intent.action)
+        app.runOnUiThread { shadowOf(app.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(file)) }
+        waitFor("the list") { app.onAllNodesWithText("bastion").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(model.ui.value.library.hosts.isEmpty())
+        picture("27-config")
+        tap("Import 2 hosts")
+        waitFor("the hosts") { model.ui.value.library.hosts.size == 2 && model.ui.value.page == null }
+        val (bastion, inner) = model.ui.value.library.hosts
+        assertEquals("admin@bastion.example.org:2222", address(bastion))
+        assertEquals(listOf(bastion.id), inner.jumpHosts)
     }
 
     @Test

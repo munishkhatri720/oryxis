@@ -15,12 +15,10 @@
 //! never persisted, synced or exported.
 
 pub(crate) mod alert;
-pub(crate) mod disks;
 pub(crate) mod endpoint;
 pub(crate) mod kill;
-pub(crate) mod model;
-pub(crate) mod probe;
-pub(crate) mod probe_bsd;
 pub(crate) mod ring;
 
+// The probe and its parser hold no UI and are shared with the Android app.
+pub(crate) use oryxis_core::monitor::{disks, model, probe};
 pub(crate) use ring::MonitorState;

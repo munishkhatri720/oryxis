@@ -3,6 +3,7 @@ package dev.oryxisandroid
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.InputType
@@ -37,6 +38,8 @@ class Screen(val frame: ScreenFrame) {
     }
     val cols = frame.cols.toInt()
     val rows = frame.rows.toInt()
+
+    val isLight = Color.luminance(frame.background.toInt()) > 0.5f
 
     /** Accents by cell index. */
     val marks = frame.combining.associate { it.row.toInt() * cols + it.col.toInt() to it.marks }
@@ -85,7 +88,7 @@ class TerminalView(context: Context, private val settings: Settings, private val
     }
 
     private fun measureFont() {
-        paint.textSize = settings.fontSize * resources.displayMetrics.scaledDensity()
+        paint.textSize = settings.textSize.value * resources.displayMetrics.scaledDensity()
         cellWidth = paint.measureText("M")
         val metrics = paint.fontMetrics
         cellHeight = ceil(metrics.descent - metrics.ascent).toInt()
@@ -170,7 +173,7 @@ class TerminalView(context: Context, private val settings: Settings, private val
 
     private fun background(screen: Screen, row: Int, col: Int): Int {
         val at = (row * screen.cols + col) * 3
-        return if (screen.cells[at] and SELECTED != 0) SELECTION else screen.cells[at + 2]
+        return if (screen.cells[at] and SELECTED == 0) screen.cells[at + 2] else if (screen.isLight) LIGHT_SELECTION else SELECTION
     }
 
     private fun drawText(canvas: Canvas, screen: Screen, row: Int) {
@@ -272,7 +275,7 @@ class TerminalView(context: Context, private val settings: Settings, private val
         val total = screen.frame.history.toFloat() + screen.rows
         val bar = (height * screen.rows / total).coerceAtLeast(24 * resources.displayMetrics.density)
         val top = (height - bar) * (1 - scrolled / screen.frame.history.toFloat())
-        fill.color = SCROLL_BAR
+        fill.color = if (screen.isLight) LIGHT_SCROLL_BAR else SCROLL_BAR
         canvas.drawRect(width - 3 * resources.displayMetrics.density, top, width.toFloat(), top + bar, fill)
     }
 
@@ -355,16 +358,16 @@ class TerminalView(context: Context, private val settings: Settings, private val
             private var size = 0f
 
             override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
-                size = settings.fontSize
+                size = settings.textSize.value
                 return true
             }
 
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                size = (size * detector.scaleFactor).coerceIn(6f, 32f)
+                size = (size * detector.scaleFactor).coerceIn(Settings.SMALLEST, Settings.LARGEST)
                 // Half points, so a pinch does not redraw for nothing.
                 val rounded = (size * 2).roundToInt() / 2f
-                if (rounded != settings.fontSize) {
-                    settings.fontSize = rounded
+                if (rounded != settings.textSize.value) {
+                    settings.setTextSize(rounded)
                     measureFont()
                     fit()
                     invalidate()
@@ -505,7 +508,9 @@ class TerminalView(context: Context, private val settings: Settings, private val
         const val STYLE = BOLD or ITALIC or UNDERLINE or STRIKE
 
         const val SELECTION = 0xFF2C5F57.toInt()
+        const val LIGHT_SELECTION = 0xFFB5DDD3.toInt()
         const val SCROLL_BAR = 0x99FFFFFF.toInt()
+        const val LIGHT_SCROLL_BAR = 0x80000000.toInt()
     }
 }
 

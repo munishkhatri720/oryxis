@@ -3,6 +3,7 @@
 //! (create) or the edit affordance on a custom theme card. Built-in
 //! presets aren't editable; custom themes live inline in that same grid.
 
+use oryxis_terminal::ThemePalette as _;
 use iced::Widget as _;
 use iced::border::Radius;
 use iced::widget::{button, column, container, row, scrollable, text, text_input, MouseArea, Space};

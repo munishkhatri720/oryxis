@@ -422,3 +422,40 @@ fn keys_and_snippets_are_kept() {
     vault.delete_snippet(id).unwrap();
     assert!(vault.snippets().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn a_server_tells_how_it_is_doing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (server, host) = desktop_vault(&dir.path().join("vault.db"));
+    let vault = MobileVault::open(dir.path().join("vault.db").display().to_string()).unwrap();
+    vault.unlock(PASSWORD.into()).unwrap();
+    let no = vault.monitor(host.clone(), Answer::new(HostKeyDecision::Reject)).await;
+    assert!(matches!(no, Err(MobileError::Connection(_))));
+
+    let monitor = vault.monitor(host.clone(), Answer::new(HostKeyDecision::Once)).await.unwrap();
+    let first = monitor.sample().await.unwrap();
+    // Rates need something to compare with.
+    assert!(first.cpu_percent.is_none() && first.network.is_none());
+    let memory = first.memory.unwrap();
+    assert!(memory.used > 0 && memory.used <= memory.total);
+    assert!(first.uptime_seconds.unwrap() > 0 && first.load.is_some());
+    assert!(!first.disks.is_empty());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let second = monitor.sample().await.unwrap();
+    assert!((0.0..=100.0).contains(&second.cpu_percent.unwrap()));
+
+    // A lost connection is an error, not a server without a processor.
+    server.cut();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while monitor.sample().await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the lost connection");
+
+    // Left alone, the connection ends with the monitor.
+    let monitor = vault.monitor(host, Answer::new(HostKeyDecision::Once)).await.unwrap();
+    monitor.disconnect().await;
+    assert!(monitor.sample().await.is_err());
+}

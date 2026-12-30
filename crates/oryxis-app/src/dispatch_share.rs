@@ -243,7 +243,7 @@ impl Oryxis {
                         let mut dialog = rfd::FileDialog::new()
                             .set_title(crate::i18n::t("import_ssh_config_title"))
                             .add_filter("SSH config", &["", "config"]);
-                        if let Some(default) = crate::ssh_config::default_config_path()
+                        if let Some(default) = oryxis_core::ssh_config::default_config_path()
                             && let Some(parent) = default.parent()
                         {
                             dialog = dialog.set_directory(parent);
@@ -434,7 +434,7 @@ impl Oryxis {
                 self.vaults.cur_mut().ssh_config_import_status = Some(Err(e));
             }
             ShareMessage::SshConfigFileLoaded(Ok(text)) => {
-                let parsed = crate::ssh_config::parse(&text);
+                let parsed = oryxis_core::ssh_config::parse(&text);
                 if parsed.is_empty() {
                     let msg = crate::i18n::t("ssh_import_none_found").to_string();
                     self.vaults.cur_mut().ssh_config_import_status = Some(Err(msg.clone()));
@@ -526,7 +526,7 @@ impl Oryxis {
                 };
                 // Ticked hosts, in original order so `link_proxy_jumps`
                 // can resolve sibling aliases to freshly-assigned ids.
-                let picked: Vec<crate::ssh_config::SshConfigHost> = ov
+                let picked: Vec<oryxis_core::ssh_config::SshConfigHost> = ov
                     .ssh_import_hosts
                     .iter()
                     .zip(ov.ssh_import_selected.iter())
@@ -535,8 +535,8 @@ impl Oryxis {
                     .collect();
                 let total = picked.len();
                 let mut to_save: Vec<oryxis_core::models::connection::Connection> =
-                    picked.iter().map(crate::ssh_config::to_connection).collect();
-                crate::ssh_config::link_proxy_jumps(&picked, &mut to_save);
+                    picked.iter().map(oryxis_core::ssh_config::to_connection).collect();
+                oryxis_core::ssh_config::link_proxy_jumps(&picked, &mut to_save);
                 for conn in &mut to_save {
                     if conn.group_id.is_none() {
                         conn.group_id = target_group;

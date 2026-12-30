@@ -8,6 +8,7 @@
 //! order, so Tab / arrows walk the whole dialog and Enter picks; the
 //! filter keeps the caret (`modal_surface_has_input`).
 
+use oryxis_terminal::ThemePalette as _;
 use iced::Widget as _;
 use iced::border::Radius;
 use iced::widget::{column, container, scrollable, text, Space};

@@ -61,7 +61,7 @@ impl Oryxis {
             }
             EditorMessage::EditorBrowseIdentityFile => {
                 // Starts in `~/.ssh` so the common case is one click.
-                let start = crate::ssh_config::default_config_path()
+                let start = oryxis_core::ssh_config::default_config_path()
                     .and_then(|p| p.parent().map(std::path::Path::to_path_buf));
                 return Task::perform(
                     tokio::task::spawn_blocking(move || {

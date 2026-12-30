@@ -20,37 +20,7 @@ pub(crate) mod securecrt;
 pub(crate) mod winscp;
 pub(crate) mod xshell;
 
-/// Move a user name and a port OUT of an imported host string. Foreign
-/// formats carry the value the user typed into THEIR host box, and
-/// several accept a whole `user@host:port` there (PuTTY splits one at
-/// connect time, and the clients that inherited its config layout do
-/// too). Our dial builds `{hostname}:{port}` verbatim, so an unsplit
-/// value reaches the resolver intact and fails as a DNS error that
-/// names nothing (issue #171).
-///
-/// The source's own dedicated fields win: a format that already mapped
-/// a user or a non-default port stated it more specifically than the
-/// host string did. A value that is not a target in any reading is
-/// left exactly as found, to be fixed by hand rather than guessed at.
-pub(crate) fn split_host_field(conn: &mut oryxis_core::models::connection::Connection) {
-    let Some(target) = oryxis_core::ssh_target::SshTarget::from_host_field(&conn.hostname) else {
-        return;
-    };
-    if target.host == conn.hostname && target.username.is_none() && target.port.is_none() {
-        return;
-    }
-    conn.hostname = target.host;
-    if let Some(user) = target.username
-        && conn.username.as_ref().is_none_or(|u| u.trim().is_empty())
-    {
-        conn.username = Some(user);
-    }
-    if let Some(port) = target.port
-        && Some(conn.port) == conn.protocol.default_port()
-    {
-        conn.port = port;
-    }
-}
+pub(crate) use oryxis_core::ssh_config::split_host_field;
 
 /// One host produced by a foreign-format parse: the mapped connection
 /// plus the credential the source carried, when it carried one

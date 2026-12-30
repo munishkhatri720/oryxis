@@ -12,7 +12,7 @@ use std::time::Instant;
 
 /// One poll of a host's vitals.
 #[derive(Debug, Clone)]
-pub(crate) struct Sample {
+pub struct Sample {
     /// When the probe landed. Unread today (the sidebar only renders the
     /// newest sample); the status bar and the fleet view will index the
     /// window by it.
@@ -39,12 +39,12 @@ pub(crate) struct Sample {
 
 /// Busy percentage over the interval between two `/proc/stat` reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct CpuStat {
+pub struct CpuStat {
     pub pct: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct MemStat {
+pub struct MemStat {
     pub used: u64,
     pub total: u64,
     pub swap_used: u64,
@@ -64,7 +64,7 @@ impl MemStat {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct LoadStat {
+pub struct LoadStat {
     pub one: f32,
     pub five: f32,
     pub fifteen: f32,
@@ -75,13 +75,13 @@ pub(crate) struct LoadStat {
 /// Throughput in bytes per second, derived from two `/proc/net/dev`
 /// snapshots and the real elapsed time between them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NetStat {
+pub struct NetStat {
     pub rx_bps: u64,
     pub tx_bps: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DiskStat {
+pub struct DiskStat {
     pub mount: String,
     /// Space the user CANNOT use: `total - available`, reserved blocks
     /// included. This is NOT `df`'s Used column (issue #139): on a
@@ -107,7 +107,7 @@ impl DiskStat {
 /// amdgpu sysfs files, which always expose utilization but only
 /// sometimes VRAM, and never a temperature or marketing name here.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct GpuStat {
+pub struct GpuStat {
     /// Marketing name ("NVIDIA GeForce RTX 3080"). `None` for AMD sysfs
     /// rows; the gauge label falls back to a plain "GPU".
     pub name: Option<String>,
@@ -122,7 +122,7 @@ pub(crate) struct GpuStat {
 /// `netstat -p` only name processes the login user owns unless the probe
 /// runs as root, so an unnamed port is the normal case, not an error.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PortStat {
+pub struct PortStat {
     pub port: u16,
     /// "tcp" or "udp" (the v6 variants are folded into their base
     /// protocol; the distinction doesn't change what the user can
@@ -148,7 +148,7 @@ pub(crate) struct PortStat {
 /// next sample diffs against this instead of sleeping mid-probe (which
 /// would double the effective interval).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct RawSnapshot {
+pub struct RawSnapshot {
     /// Sum of all `/proc/stat` `cpu` jiffy fields.
     pub cpu_total: u64,
     /// The idle + iowait share of that sum.

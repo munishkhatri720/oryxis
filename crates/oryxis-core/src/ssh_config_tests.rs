@@ -111,7 +111,7 @@ Host tunneled
 
 #[test]
 fn address_family_directive_maps_to_the_preference() {
-    use oryxis_core::models::connection::AddressFamily;
+    use crate::models::connection::AddressFamily;
     let input = "
 Host v4only
     HostName a.example.com
@@ -135,7 +135,7 @@ Host unset
 
 #[test]
 fn proxy_command_maps_to_command_proxy_type() {
-    use oryxis_core::models::connection::ProxyType;
+    use crate::models::connection::ProxyType;
     let host = SshConfigHost {
         alias: "h".into(),
         hostname: Some("h.example.com".into()),
@@ -289,7 +289,7 @@ Host srv
     assert_eq!(conn.hostname, "srv.local");
     assert_eq!(conn.username.as_deref(), Some("wilson"));
     assert_eq!(conn.port, 22);
-    assert_eq!(conn.auth_method, oryxis_core::models::connection::AuthMethod::Key);
+    assert_eq!(conn.auth_method, crate::models::connection::AuthMethod::Key);
     // Notes carries the import provenance.
     assert!(conn.notes.as_deref().unwrap_or("").contains("ssh_config"));
 }
@@ -356,7 +356,7 @@ Host bare
     // No HostName given → use alias as the address. Common for short
     // SSH config aliases that happen to be valid hostnames already.
     assert_eq!(conn.hostname, "bare");
-    assert_eq!(conn.auth_method, oryxis_core::models::connection::AuthMethod::Auto);
+    assert_eq!(conn.auth_method, crate::models::connection::AuthMethod::Auto);
 }
 
 #[test]
@@ -440,4 +440,13 @@ proptest! {
         prop_assert_eq!(conn.label, alias);
         prop_assert_eq!(conn.port, port);
     }
+}
+
+/// A phone reads the file of another computer: its own home means nothing.
+#[test]
+fn without_a_home_the_tilde_stays() {
+    let text = "Host a\n    IdentityFile ~/.ssh/id_ed25519\n";
+    assert_eq!(parse_for(text, None)[0].identity_files, [PathBuf::from("~/.ssh/id_ed25519")]);
+    let at_home = parse_for(text, Some(Path::new("/home/me")));
+    assert_eq!(at_home[0].identity_files, [PathBuf::from("/home/me/.ssh/id_ed25519")]);
 }

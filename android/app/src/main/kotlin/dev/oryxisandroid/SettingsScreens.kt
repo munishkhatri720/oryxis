@@ -50,6 +50,10 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
         Part(R.string.part_appearance) {
             Look(model.settings)
             Live(model.settings)
+            val theme by model.settings.terminalTheme.collectAsStateWithLifecycle()
+            Entry(R.string.terminal_look, theme.ifEmpty { stringResource(R.string.standard_colors) }, R.drawable.ic_terminal) {
+                model.show(Page.TerminalLook)
+            }
         }
         Part(R.string.part_data) {
             Entry(R.string.export_file, stringResource(R.string.export_summary), R.drawable.ic_upload) {
@@ -57,6 +61,9 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
             }
             Entry(R.string.import_file, stringResource(R.string.import_summary), R.drawable.ic_download) {
                 model.show(Page.ImportFile)
+            }
+            Entry(R.string.ssh_config, stringResource(R.string.ssh_config_summary), R.drawable.ic_server) {
+                model.show(Page.SshConfig)
             }
         }
         Part(R.string.about) {

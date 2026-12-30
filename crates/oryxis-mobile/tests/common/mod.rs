@@ -61,6 +61,7 @@ impl Server {
         let config = format!(
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {0}/host_key\nAuthorizedKeysFile {0}/authorized_keys\n\
              PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\n\
+             AcceptEnv ORYXIS_*\n\
              Subsystem sftp internal-sftp\n",
             dir.path().display()
         );
@@ -98,6 +99,8 @@ pub fn host(hostname: &str, port: u16) -> HostDraft {
         identity_id: None,
         group: None,
         jump_hosts: Vec::new(),
+        options: None,
+        proxy_password: None,
     }
 }
 

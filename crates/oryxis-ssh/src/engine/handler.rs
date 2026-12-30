@@ -10,6 +10,8 @@ pub(crate) struct ClientHandler {
     /// inbound forward channels are rejected even if the server tries
     /// to open one.
     pub(crate) agent_forwarding: bool,
+    /// Mirrors `SshEngine::agent_key`.
+    pub(crate) agent_key: Option<Arc<russh::keys::PrivateKey>>,
     /// Resolved local X11 endpoint, mirroring `SshEngine::x11`. Doubles
     /// as the gate on `server_channel_open_x11`: `None` means we never
     /// sent an `x11-req`, so an inbound X11 channel is unsolicited.
@@ -54,6 +56,7 @@ impl ClientHandler {
             host_key_check: None,
             host_key_ask_tx: None,
             agent_forwarding: false,
+            agent_key: None,
             x11: None,
             x11_cancel: tokio::sync::watch::channel(false).0,
             strict_host_key: false,
@@ -167,6 +170,14 @@ impl client::Handler for ClientHandler {
         }
         // Confirm the open before the bridge starts pumping bytes.
         reply.accept().await;
+        if let Some(key) = self.agent_key.clone() {
+            tokio::spawn(async move {
+                if let Err(e) = super::held_agent::answer(channel, &key).await {
+                    tracing::debug!("the forwarded agent ended: {e}");
+                }
+            });
+            return Ok(());
+        }
         tokio::spawn(async move {
             if let Err(e) = bridge_agent_channel(channel).await {
                 tracing::warn!("agent-forward bridge ended: {e}");

@@ -27,13 +27,13 @@ const SEP: &str = "---ORYXIS-MON-SEP---";
 /// Shared with the kill pipeline (issue #96), which re-runs exactly this
 /// to re-resolve a port's owner before signalling it: same command, same
 /// parser, no second dialect to keep in sync.
-pub(crate) const LISTENING_SOCKETS_CMD: &str =
+pub const LISTENING_SOCKETS_CMD: &str =
     "ss -tulnp 2>/dev/null || netstat -tulnp 2>/dev/null || netstat -an 2>/dev/null";
 
 /// The batched probe command. Every section is guarded so a missing file
 /// yields an empty section instead of an error, and the sentinels keep
 /// the split stable regardless.
-pub(crate) fn linux_probe_command() -> String {
+pub fn linux_probe_command() -> String {
     probe_command(true)
 }
 
@@ -41,7 +41,7 @@ pub(crate) fn linux_probe_command() -> String {
 /// only, the listening-sockets section replaced by a no-op. The slot
 /// stays in place (the parser splits by POSITION), it just comes back
 /// empty, exactly like a host without `ss`/`netstat`.
-pub(crate) fn linux_probe_command_vitals() -> String {
+pub fn linux_probe_command_vitals() -> String {
     probe_command(false)
 }
 
@@ -97,7 +97,7 @@ fn probe_command(with_ports: bool) -> String {
 /// sample plus the fresh snapshot to keep for the next tick.
 ///
 /// `now` is passed in rather than read here so tests are deterministic.
-pub(crate) fn parse_linux(
+pub fn parse_linux(
     payload: &str,
     prev: Option<RawSnapshot>,
     now: Instant,
@@ -283,7 +283,7 @@ fn parse_net_dev(netdev: &str) -> Option<(u64, u64)> {
 /// duplicate, and it is never rendered, so it rides here instead of
 /// widening [`DiskStat`].
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RawMount {
+pub struct RawMount {
     pub source: String,
     pub stat: DiskStat,
 }
@@ -474,7 +474,7 @@ fn is_pseudo_fs(source: &str) -> bool {
 /// Linux `ss` / `netstat` parser first, the BSD `netstat -an` fallback
 /// when it found nothing. Shared with the kill pipeline, which re-runs
 /// [`LISTENING_SOCKETS_CMD`] on its own and needs the same shape rules.
-pub(crate) fn parse_listening_ports_any(sockets: &str) -> Vec<PortStat> {
+pub fn parse_listening_ports_any(sockets: &str) -> Vec<PortStat> {
     let p = parse_listening_ports(sockets);
     if p.is_empty() { super::probe_bsd::parse_netstat_an(sockets) } else { p }
 }

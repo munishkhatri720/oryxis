@@ -79,7 +79,8 @@ fun Hosts(ui: UiState, model: AppModel, closed: MutableSet<String>) {
     val found = remember(hosts, query) {
         val words = query.lowercase().split(' ').filter { it.isNotEmpty() }
         hosts.filter { host ->
-            val text = listOfNotNull(host.label, host.hostname, host.username, host.group).joinToString(" ").lowercase()
+            val parts = listOf(host.label, host.hostname, host.username, host.group, host.options.notes) + host.options.tags
+            val text = parts.filterNotNull().joinToString(" ").lowercase()
             words.all { it in text }
         }.groupBy { it.group.orEmpty() }.toSortedMap(String.CASE_INSENSITIVE_ORDER.then(naturalOrder()))
     }
@@ -93,6 +94,15 @@ fun Hosts(ui: UiState, model: AppModel, closed: MutableSet<String>) {
             }
         } else if (found.isEmpty()) {
             item { EmptyState(R.string.nothing_found, R.string.nothing_found_text) { Picture(R.drawable.ic_server) } }
+        }
+        if (query.isBlank() && hosts.size > 6) {
+            val recent = hosts.filter { it.lastUsed != null && it.supported }.sortedByDescending { it.lastUsed }.take(3)
+            if (recent.isNotEmpty()) {
+                label { stringResource(R.string.recent) }
+                rows(recent, { "recent ${it.id}" }) { host, shape -> HostRow(host, shape, ui, model) { chosen = host.id } }
+                // The groups have their own headings.
+                if ("" in found) label { stringResource(R.string.hosts) }
+            }
         }
         found.forEach { (group, members) ->
             // Whoever searches wants to see what was found.
@@ -129,6 +139,7 @@ private fun hostActions(host: Host, ui: UiState, model: AppModel, onDelete: () -
     }
     add(MenuEntry(R.string.connect, R.drawable.ic_terminal) { model.connect(host) })
     add(MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(host) })
+    add(MenuEntry(R.string.monitor, R.drawable.ic_monitor) { model.monitor(host) })
     add(MenuEntry(R.string.edit, R.drawable.ic_edit) { model.show(Page.EditHost(host)) })
     add(MenuEntry(R.string.duplicate, R.drawable.ic_copy) { model.show(Page.EditHost(null, copyOf = host)) })
     add(MenuEntry(R.string.delete, R.drawable.ic_delete, isDanger = true, act = onDelete))
@@ -148,6 +159,13 @@ private fun HostSheet(host: Host, actions: List<MenuEntry>, onClose: () -> Unit)
                 Text(host.label, style = MaterialTheme.typography.titleLarge)
                 Quiet { Text(address(host)) }
             }
+        }
+        val about = listOfNotNull(host.options.tags.joinToString { "#$it" }.ifEmpty { null }, host.options.notes)
+        if (about.isNotEmpty()) {
+            Text(
+                about.joinToString("\n"), Modifier.padding(horizontal = 24.dp).padding(bottom = Space.gap),
+                maxLines = 8, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium,
+            )
         }
         HorizontalDivider()
         actions.forEach { entry ->
@@ -322,6 +340,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, copy
     var identity by remember { mutableStateOf(from?.identityId) }
     var group by remember { mutableStateOf(from?.group.orEmpty()) }
     var jumps by remember { mutableStateOf(from?.jumpHosts.orEmpty()) }
+    val options = rememberOptions(host, copyOf)
     var addingKey by remember { mutableStateOf<Page?>(null) }
     if (addingKey != null) {
         AddKey(addingKey!!, ui, model, { addingKey = null }) { key = it }
@@ -334,7 +353,7 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, copy
         ui,
         onBack,
         stringResource(R.string.save),
-        ready = address.isNotBlank() && portNumber != null,
+        ready = address.isNotBlank() && portNumber != null && options.isReady,
         onDone = {
             // A host keeps the method it came with, until it is given a
             // login that method would ignore.
@@ -352,6 +371,8 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, copy
                     identityId = identity,
                     group = group,
                     jumpHosts = jumps,
+                    options = options.options(),
+                    proxyPassword = options.password,
                 ),
             )
         },
@@ -398,7 +419,8 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, copy
             }
         }
         Advanced(open = jumps.isNotEmpty()) {
-            Text(stringResource(R.string.jump_hosts), style = MaterialTheme.typography.titleSmall)
+            MoreOptions(options, ui)
+            Text(stringResource(R.string.jump_hosts), Modifier.padding(top = Space.small), style = MaterialTheme.typography.titleSmall)
             Hint(stringResource(R.string.jump_hosts_text))
             jumps.forEach { id ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

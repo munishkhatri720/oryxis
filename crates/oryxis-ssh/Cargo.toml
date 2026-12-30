@@ -25,6 +25,8 @@ encoding_rs = "0.8"
 # in the lock as a transitive of the terminal stack, so this adds no
 # weight to the build.
 unicode-width = "0.2"
+# The listener russh's own agent takes is a `Stream` (`held_agent`).
+futures = { version = "0.3", default-features = false }
 # X11 forwarding: `dirs` locates `~/.Xauthority`, `getrandom` mints the
 # fake MIT-MAGIC-COOKIE-1 announced to the remote in place of the real one.
 dirs = "7"

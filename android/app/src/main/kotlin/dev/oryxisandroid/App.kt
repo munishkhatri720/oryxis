@@ -56,6 +56,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -91,8 +92,9 @@ private data class Shown(val ui: UiState, val tab: Place, val over: Place?) {
 fun App(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val inShell = ui.phase == Phase.Open && ui.page == null && ui.current != null
-    // A shell is dark in every theme.
-    SystemBars(dark = inShell || MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    // A shell has a background of its own.
+    val ground = ui.current?.ground?.collectAsStateWithLifecycle()?.value?.takeIf { inShell }
+    SystemBars(dark = (ground?.let { Color(it) } ?: MaterialTheme.colorScheme.background).luminance() < 0.5f)
     Surface(Modifier.fillMaxSize()) {
         // Never faded: what a vault held is gone from the screen at once.
         when (ui.phase) {
@@ -153,6 +155,10 @@ private fun PageScreen(page: Page, ui: UiState, model: AppModel) {
         is Page.EditSnippet -> EditSnippet(page.snippet, ui, model, back)
         is Page.EditForward -> EditForward(page.rule, ui, model, back)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
+        is Page.Monitor -> MonitorScreen(page.monitor, ui, back)
+        is Page.RunSnippet -> RunSnippet(page.snippet, ui, model, back)
+        Page.TerminalLook -> TerminalLook(ui, model, back)
+        Page.SshConfig -> SshConfigImport(ui, model, back)
         Page.GenerateKey -> GenerateKey(ui, model, back)
         Page.ImportKey -> ImportKey(ui, model, back)
         Page.Servers -> Servers(ui, model, back)

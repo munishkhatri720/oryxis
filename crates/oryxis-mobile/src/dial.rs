@@ -5,14 +5,16 @@
 //! depending on the device.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
-use oryxis_core::models::connection::{AuthMethod, Connection, ConnectionProtocol};
+use oryxis_core::models::connection::{AuthMethod, Connection, ConnectionProtocol, ProxyType};
 use oryxis_core::models::{Group, Identity, SshKey};
 use oryxis_ssh::{known_host_status, ConnectionResolver, KeyMaterial, SshEngine};
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
-use crate::MobileError;
+use crate::terminal::Palette;
+use crate::{appearance, MobileError};
 
 #[derive(Default)]
 struct Credentials {
@@ -26,9 +28,26 @@ pub(crate) struct DialPlan {
     pub engine: SshEngine,
     credentials: Credentials,
     pub resolver: Option<ConnectionResolver>,
+    pub startup: Option<Startup>,
+    /// The host's own colours, or its group's.
+    pub palette: Option<Palette>,
+}
+
+/// What happens first in a new shell.
+pub(crate) enum Startup {
+    Command(String),
+    /// Something a desktop would do, told instead of skipped in silence.
+    LeftOut(&'static str),
 }
 
 impl DialPlan {
+    /// For a shell only: files and forwards have no use for an agent.
+    pub fn forward_agent(&mut self) {
+        if let Some(pem) = self.credentials.private_key.as_deref().filter(|_| self.conn.agent_forwarding) {
+            self.engine = self.engine.clone().with_agent_key(pem);
+        }
+    }
+
     pub fn password(&self) -> Option<&str> {
         self.credentials.password.as_deref()
     }
@@ -62,9 +81,18 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
         identities: vault.list_identities()?,
         keys: vault.list_keys()?,
     };
+    let startup = startup(vault, &conn, &rows)?;
     vault.apply_effective(&mut conn, &rows.groups, &rows.identities);
     let credentials = credentials(vault, &conn, &rows)?;
     let resolver = hops(vault, &mut conn, &all, &rows)?;
+
+    // The proxy that is dialed belongs to whatever comes first.
+    let first = resolver.as_ref().and_then(|r| r.connections.first()).unwrap_or(&conn);
+    if matches!(first.proxy.as_ref().map(|p| &p.proxy_type), Some(ProxyType::Command(_))) {
+        return Err(MobileError::Invalid(
+            "This host is reached through a program that a computer runs. A phone cannot run it".into(),
+        ));
+    }
 
     let known = vault.list_known_hosts()?;
     let env = conn
@@ -74,6 +102,10 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
         .map(|e| (e.key.clone(), e.value.clone()))
         .collect();
     let totp = vault.get_connection_totp_secret(&conn.id)?;
+    let keepalive = match conn.keepalive_interval {
+        Some(seconds) => Some(Duration::from_secs(seconds.into())).filter(|d| !d.is_zero()),
+        None => Some(KEEPALIVE),
+    };
     // No command-proxy consent is wired, so the engine refuses to run one:
     // a proxy command synced from a desktop names a desktop's programs.
     let engine = SshEngine::new()
@@ -83,7 +115,7 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
         .with_totp_secret(totp.as_deref())
         // A host saved without a password asks for one, instead of failing.
         .with_auto_interactive_fallback(true)
-        .with_keepalive(Some(KEEPALIVE))
+        .with_keepalive(keepalive)
         .with_address_family(conn.address_family)
         .with_rekey_limit_mb(conn.rekey_limit_mb)
         .with_env_vars(env)
@@ -95,12 +127,41 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
             conn.macs.clone(),
             conn.host_key_algorithms.clone(),
         );
-    Ok(DialPlan { conn, engine, credentials, resolver })
+    let palette = match &conn.terminal_theme {
+        Some(name) => appearance::find(vault, name)?,
+        None => None,
+    };
+    Ok(DialPlan { conn, engine, credentials, resolver, startup, palette })
 }
 
 /// CHOSEN: under the idle timeout of common mobile carrier NATs, without
 /// waking the radio more often than a chatty shell does.
-const KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(30);
+const KEEPALIVE: Duration = Duration::from_secs(30);
+
+/// The desktop's order: the host's snippet, its groups', its command.
+fn startup(vault: &VaultStore, conn: &Connection, rows: &Rows) -> Result<Option<Startup>, MobileError> {
+    // As in `apply_effective`: a group that cannot be read stops no login.
+    let effective = vault.resolve_effective(conn, &rows.groups, &rows.identities).ok();
+    let snippet = effective.and_then(|e| e.startup_snippet_id);
+    let startup = match snippet {
+        Some((id, _)) => match vault.list_snippets()?.into_iter().find(|s| s.id == id) {
+            Some(s) if s.has_steps() => {
+                return Ok(Some(Startup::LeftOut("The startup snippet has several steps, which only a desktop runs.")));
+            }
+            Some(s) => Some(s.command),
+            None => None,
+        },
+        None => conn.initial_command.clone(),
+    };
+    let startup = startup.filter(|c| !c.trim().is_empty());
+    // It is meant for the shell that the script gets to, not for whatever
+    // asks the script's questions.
+    let script = conn.login_script_id;
+    if script.is_some() && vault.list_login_scripts()?.iter().any(|s| Some(s.id) == script) {
+        return Ok(Some(Startup::LeftOut("This host has a login script, which only a desktop runs.")));
+    }
+    Ok(startup.map(Startup::Command))
+}
 
 fn credentials(vault: &VaultStore, conn: &Connection, rows: &Rows) -> Result<Credentials, MobileError> {
     let (password, key_id) = match conn.identity_id {

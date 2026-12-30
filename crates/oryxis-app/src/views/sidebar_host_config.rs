@@ -3,6 +3,7 @@
 //! view. Split out of `views/terminal.rs` so that file stays focused on
 //! the terminal pane + the sidebar shell.
 
+use oryxis_terminal::ThemePalette as _;
 use iced::Widget as _;
 use iced::border::Radius;
 use iced::widget::button::Status as BtnStatus;

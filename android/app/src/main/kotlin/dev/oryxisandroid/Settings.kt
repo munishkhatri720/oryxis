@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import uniffi.oryxis_mobile.ScreenCursorShape
 
 enum class Appearance { System, Dark, Light }
 
@@ -50,11 +51,41 @@ class Settings(context: Context) {
         pill.value = chosen
     }
 
-    var fontSize: Float
-        get() = stored.getFloat("font_size", 13f)
-        set(size) = stored.edit { putFloat("font_size", size) }
+    private val font = MutableStateFlow(stored.getFloat("font_size", 13f))
+
+    /** Of the terminal. */
+    val textSize = font.asStateFlow()
+
+    fun setTextSize(size: Float) {
+        font.value = size.coerceIn(SMALLEST, LARGEST)
+        stored.edit { putFloat("font_size", font.value) }
+    }
+
+    /** By name; empty is the app's own. */
+    private val theme = MutableStateFlow(stored.getString("terminal_theme", null).orEmpty())
+    val terminalTheme = theme.asStateFlow()
+
+    fun setTerminalTheme(name: String) {
+        stored.edit { putString("terminal_theme", name) }
+        theme.value = name
+    }
+
+    private val shape = MutableStateFlow(
+        ScreenCursorShape.entries.find { it.name == stored.getString("cursor", null) } ?: ScreenCursorShape.BLOCK,
+    )
+    val cursor = shape.asStateFlow()
+
+    fun setCursor(chosen: ScreenCursorShape) {
+        stored.edit { putString("cursor", chosen.name) }
+        shape.value = chosen
+    }
 
     var askedForNotifications: Boolean
         get() = stored.getBoolean("asked_notifications", false)
         set(asked) = stored.edit { putBoolean("asked_notifications", asked) }
+
+    companion object {
+        const val SMALLEST = 6f
+        const val LARGEST = 32f
+    }
 }

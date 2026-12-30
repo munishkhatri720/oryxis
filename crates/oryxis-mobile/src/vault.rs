@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::prompts::secret;
 use crate::session::{self, CommandResult, SessionListener, TerminalSession};
 use crate::sync::Live;
-use crate::{dial, ConnectPrompts, MobileError, SyncListener};
+use crate::{dial, options, ConnectPrompts, HostOptions, MobileError, SyncListener};
 
 /// The ways of logging in the app offers. A host synced with another one
 /// shows as `Other` and keeps it.
@@ -43,6 +43,10 @@ pub struct Host {
     pub brand: Option<HostBrand>,
     /// Whether this device can open it (SSH only, for now).
     pub supported: bool,
+    pub options: HostOptions,
+    /// When a shell was last opened on it, in Unix seconds.
+    #[uniffi(default = None)]
+    pub last_used: Option<i64>,
 }
 
 /// What a host is drawn with.
@@ -60,9 +64,9 @@ fn brand_of(conn: &Connection) -> Option<HostBrand> {
     let picked = conn.custom_icon.as_deref().and_then(os_brand::canonical_brand_id);
     let detected = || conn.detected_os.as_deref().map(|os| os_brand::canonical_brand_id(os).unwrap_or("linux"));
     let hinted = || conn.username.as_deref().and_then(os_brand::infer_from_username);
-    let icon = picked.or_else(detected).or_else(hinted)?;
-    let own = conn.custom_color.as_deref().map(|c| c.trim().trim_start_matches('#'));
-    let own = own.filter(|c| c.len() == 6).and_then(|c| u32::from_str_radix(c, 16).ok());
+    let own = options::color_of(conn);
+    // Tux on the picked colour, before the system is known.
+    let icon = picked.or_else(detected).or_else(hinted).or(own.map(|_| "linux"))?;
     let color = own.or_else(|| os_brand::brand_color(icon).map(|(r, g, b)| u32::from_be_bytes([0, r, g, b])))?;
     Some(HostBrand { icon: icon.to_owned(), color })
 }
@@ -86,6 +90,12 @@ pub struct HostDraft {
     /// A group's name or path; one that does not exist is created.
     pub group: Option<String>,
     pub jump_hosts: Vec<String>,
+    /// `None` keeps what an existing host has.
+    #[uniffi(default = None)]
+    pub options: Option<HostOptions>,
+    /// `None` keeps the stored password, an empty text removes it.
+    #[uniffi(default = None)]
+    pub proxy_password: Option<String>,
 }
 
 /// One vault file. Safe to call from any thread; the calls that touch the
@@ -170,8 +180,10 @@ impl MobileVault {
         let mut hosts: Vec<Host> = store
             .list_connections()?
             .into_iter()
-            .map(|c| Host {
+            .map(|c| Ok(Host {
+                options: options::read(&store, &c)?,
                 brand: brand_of(&c),
+                last_used: c.last_used.map(|t| t.timestamp()),
                 id: c.id.to_string(),
                 has_password: with_password.contains(&c.id),
                 supported: c.protocol == ConnectionProtocol::Ssh,
@@ -184,8 +196,8 @@ impl MobileVault {
                 hostname: c.hostname,
                 port: c.port,
                 username: c.username.filter(|u| !u.is_empty()),
-            })
-            .collect();
+            }))
+            .collect::<Result<_, MobileError>>()?;
         hosts.sort_by_cached_key(|h| h.label.to_lowercase());
         Ok(hosts)
     }
@@ -215,6 +227,7 @@ impl MobileVault {
             }
             None => Connection::new(label, hostname),
         };
+        let before = conn.clone();
         conn.label = label.to_owned();
         if conn.hostname != hostname {
             // Another machine, for all we know.
@@ -236,12 +249,18 @@ impl MobileVault {
         if conn.jump_chain.contains(&conn.id) {
             return Err(MobileError::Invalid("A host cannot be reached through itself".into()));
         }
+        if let Some(options) = draft.options {
+            options::apply(&mut conn, options)?;
+        }
         conn.group_id = group_id(&store, draft.group.as_deref())?;
+        // Or a refresh from the cloud it came from would undo the edit.
+        conn.mark_customized_since(&before);
         // The sync keeps the newest edit by this stamp, and the store
         // writes it as given.
         conn.updated_at = chrono::Utc::now();
         let password = draft.password.map(secret);
         store.save_connection(&conn, password.as_ref().map(|p| p.as_str()))?;
+        options::seal(&store, &conn, draft.proxy_password)?;
         Ok(conn.id.to_string())
     }
 

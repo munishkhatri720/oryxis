@@ -2,6 +2,7 @@ pub mod agent_paths;
 pub mod credential_stamp;
 pub mod disk;
 pub mod models;
+pub mod monitor;
 pub mod paths;
 pub mod error;
 pub mod jump_route;
@@ -9,7 +10,10 @@ pub mod login_script;
 pub mod net;
 pub mod os_brand;
 pub mod quick_target;
+pub mod snippet_vars;
+pub mod ssh_config;
 pub mod ssh_target;
+pub mod terminal_theme;
 pub mod totp;
 
 pub use error::OryxisError;

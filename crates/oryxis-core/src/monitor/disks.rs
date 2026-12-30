@@ -21,7 +21,7 @@ use super::model::DiskStat;
 /// entry is what the status bar shows next to the busiest one. Within a
 /// single pattern (`/mnt/*`), `df`'s order survives, and a mount matched
 /// by two patterns is reported once, at the first one.
-pub(crate) fn select_disks(patterns: Option<&[String]>, disks: Vec<DiskStat>) -> Vec<DiskStat> {
+pub fn select_disks(patterns: Option<&[String]>, disks: Vec<DiskStat>) -> Vec<DiskStat> {
     let Some(patterns) = patterns else { return disks };
     let mut out: Vec<DiskStat> = Vec::new();
     for pattern in patterns {

@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# The built-in themes, which a phone draws too.
+oryxis-core = { workspace = true }
 alacritty_terminal = { workspace = true }
 vte = { workspace = true }
 portable-pty = { workspace = true }

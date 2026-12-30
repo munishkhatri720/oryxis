@@ -57,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -80,8 +81,6 @@ import kotlinx.coroutines.withContext
 import uniffi.oryxis_mobile.Host
 import uniffi.oryxis_mobile.Snippet
 import uniffi.oryxis_mobile.TerminalKey
-
-private val background = Color(0xFF0E1211)
 
 @Composable
 fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
@@ -112,7 +111,9 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
         view.fit()
         if (tab.status.value == Tab.Status.Open) view.showKeyboard()
         while (true) {
-            view.show(withContext(Dispatchers.Default) { Screen(shell.frame()) })
+            val screen = withContext(Dispatchers.Default) { Screen(shell.frame()) }
+            view.show(screen)
+            tab.ground.value = screen.frame.background.toInt()
             tab.changed.receive()
             // One read per drawn frame, however fast the output comes.
             withFrameNanos {}
@@ -120,7 +121,8 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
     }
 
     // The terminal has its own colours, and what is around it goes with them.
-    AppTheme(isDark = true) {
+    val background = Color(tab.ground.collectAsStateWithLifecycle().value)
+    AppTheme(isDark = background.luminance() < 0.5f) {
         Surface(Modifier.fillMaxSize(), color = background, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.safeDrawingPadding()) {
                 Bar(tab, ui, model) { choosing = true }
@@ -155,10 +157,9 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
             }
         }
         if (choosing) {
-            SnippetSheet(ui.library.snippets, { choosing = false }) { snippet, run ->
+            SnippetSheet(ui.library.snippets, openShells(ui.tabs).size > 1, { choosing = false }) { snippet, run ->
                 choosing = false
-                tab.paste(snippet.command)
-                if (run) tab.key(TerminalKey.Enter)
+                if (run == null) model.show(Page.RunSnippet(snippet)) else model.send(snippet.command, listOf(tab), run)
             }
         }
     }
@@ -203,6 +204,7 @@ private fun Bar(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit) 
         MoreMenu(
             listOf(
                 MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(tab.host) },
+                MenuEntry(R.string.terminal_look, R.drawable.ic_appearance) { model.show(Page.TerminalLook) },
                 MenuEntry(R.string.new_shell, R.drawable.ic_add) { model.connect(tab.host) },
                 MenuEntry(R.string.close, R.drawable.ic_close) { model.close(tab) },
             ),
@@ -362,9 +364,16 @@ private fun SelectionBar(tab: Tab, model: AppModel) = Row(
     button(R.string.done, R.drawable.ic_check, tab::clearSelection)
 }
 
+/** [onChoose] gets whether to press Enter, or `null` to ask for more first. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SnippetSheet(snippets: List<Snippet>, onClose: () -> Unit, onChoose: (Snippet, Boolean) -> Unit) =
+private fun SnippetSheet(
+    snippets: List<Snippet>,
+    /** There are other shells it could go to. */
+    several: Boolean,
+    onClose: () -> Unit,
+    onChoose: (Snippet, Boolean?) -> Unit,
+) =
     ModalBottomSheet(onClose) {
         LazyColumn(contentPadding = PaddingValues(bottom = Space.page)) {
             if (snippets.isEmpty()) {
@@ -372,11 +381,14 @@ private fun SnippetSheet(snippets: List<Snippet>, onClose: () -> Unit, onChoose:
             } else {
                 label { stringResource(R.string.snippets) }
             }
+            if (several) item { Box(Modifier.padding(horizontal = Space.page)) { Hint(stringResource(R.string.tap_for_several)) } }
             rows(snippets, { it.id }) { snippet, shape ->
+                val asks = snippet.variables.isNotEmpty()
                 ItemRow(
                     snippet.label,
                     shape,
-                    trailing = if (!snippet.simple) null else {
+                    onClick = if (snippet.simple && (asks || several)) ({ onChoose(snippet, null) }) else null,
+                    trailing = if (!snippet.simple || asks) null else {
                         {
                             Row {
                                 TextButton({ onChoose(snippet, false) }) { Text(stringResource(R.string.insert)) }

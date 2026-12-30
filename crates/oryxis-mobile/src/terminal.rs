@@ -10,8 +10,9 @@ use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{viewport_to_point, Config, Osc52, Term, TermMode};
-use alacritty_terminal::vte::ansi::{Color, CursorShape, NamedColor, Processor, Rgb};
-use std::sync::{Arc, Mutex};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, CursorStyle, NamedColor, Processor, Rgb};
+use oryxis_core::terminal_theme::{self, TerminalTheme, ThemeColors};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
 /// CHOSEN: a phone's memory, not the desktop's 10 000.
@@ -110,16 +111,23 @@ pub(crate) struct Requests {
     pub clipboard: Option<String>,
 }
 
+/// What the emulator tells while it works, and the colours it is asked for.
 #[derive(Clone, Default)]
-struct Proxy(Arc<Mutex<Requests>>);
+struct Proxy(Arc<Mutex<(Requests, Palette)>>);
+
+impl Proxy {
+    fn lock(&self) -> MutexGuard<'_, (Requests, Palette)> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
 
 impl EventListener for Proxy {
     fn send_event(&self, event: Event) {
-        let mut requests = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let (requests, palette) = &mut *self.lock();
         match event {
             Event::PtyWrite(text) => requests.replies.extend(text.into_bytes()),
             Event::ColorRequest(index, reply) => {
-                requests.replies.extend(reply(default_color(index)).into_bytes());
+                requests.replies.extend(reply(palette.color(index)).into_bytes());
             }
             // A program may set the clipboard (tmux, vim), as on the
             // desktop; `ClipboardLoad` goes unanswered, because a server
@@ -154,6 +162,20 @@ pub(crate) fn clamp_size(cols: u16, rows: u16) -> (u16, u16) {
     (cols.max(MIN_COLS), rows.max(MIN_ROWS))
 }
 
+fn config(cursor: ScreenCursorShape) -> Config {
+    let shape = match cursor {
+        ScreenCursorShape::Block => CursorShape::Block,
+        ScreenCursorShape::Underline => CursorShape::Underline,
+        ScreenCursorShape::Bar => CursorShape::Beam,
+    };
+    Config {
+        scrolling_history: SCROLLBACK,
+        osc52: Osc52::OnlyCopy,
+        default_cursor_style: CursorStyle { shape, blinking: false },
+        ..Default::default()
+    }
+}
+
 pub(crate) struct Terminal {
     term: Term<Proxy>,
     parser: Processor,
@@ -164,12 +186,17 @@ impl Terminal {
     pub fn new(cols: u16, rows: u16) -> Self {
         let (cols, rows) = clamp_size(cols, rows);
         let proxy = Proxy::default();
-        let config = Config { scrolling_history: SCROLLBACK, osc52: Osc52::OnlyCopy, ..Default::default() };
         Self {
-            term: Term::new(config, &Size { cols, rows }, proxy.clone()),
+            term: Term::new(config(ScreenCursorShape::Block), &Size { cols, rows }, proxy.clone()),
             parser: Processor::new(),
             proxy,
         }
+    }
+
+    /// `cursor` is what a program that asks for none gets.
+    pub fn set_look(&mut self, palette: Palette, cursor: ScreenCursorShape) {
+        self.proxy.lock().1 = palette;
+        self.term.set_options(config(cursor));
     }
 
     /// Read a piece of the server's output.
@@ -196,7 +223,7 @@ impl Terminal {
     }
 
     fn take_requests(&self) -> Requests {
-        std::mem::take(&mut *self.proxy.0.lock().unwrap_or_else(|p| p.into_inner()))
+        std::mem::take(&mut self.proxy.lock().0)
     }
 
     pub fn resize(&mut self, cols: u16, rows: u16) {
@@ -207,14 +234,15 @@ impl Terminal {
     pub fn frame(&self) -> ScreenFrame {
         let (cols, rows) = (self.term.columns(), self.term.screen_lines());
         let content = self.term.renderable_content();
+        let palette = &self.proxy.lock().1;
         let offset = content.display_offset;
         let mut cells = Vec::with_capacity(cols * rows * CELL_BYTES);
         let mut combining = Vec::new();
         for indexed in content.display_iter {
             let cell = indexed.cell;
             let flags = cell.flags;
-            let mut fg = resolve(cell.fg, content.colors, flags.contains(Flags::BOLD));
-            let mut bg = resolve(cell.bg, content.colors, false);
+            let mut fg = palette.resolve(cell.fg, content.colors, flags.contains(Flags::BOLD));
+            let mut bg = palette.resolve(cell.bg, content.colors, false);
             if flags.contains(Flags::DIM) {
                 fg = blend(fg, bg);
             }
@@ -258,14 +286,14 @@ impl Terminal {
             row: content.cursor.point.line.0.max(0) as u16,
             col: content.cursor.point.column.0 as u16,
             shape,
-            color: argb(resolve(Color::Named(NamedColor::Cursor), content.colors, false)),
+            color: argb(palette.resolve(Color::Named(NamedColor::Cursor), content.colors, false)),
         });
         ScreenFrame {
             cols: cols as u16,
             rows: rows as u16,
             cells,
             combining,
-            background: argb(resolve(Color::Named(NamedColor::Background), content.colors, false)),
+            background: argb(palette.resolve(Color::Named(NamedColor::Background), content.colors, false)),
             cursor,
             history: self.term.history_size() as u32,
             scrolled: offset as u32,
@@ -458,64 +486,73 @@ fn mouse_report(mode: TermMode, button: u8, col: u16, row: u16, press: bool) -> 
     vec![0x1b, b'[', b'M', 32 + if press { button } else { 3 }, x, y]
 }
 
-const fn rgb(hex: u32) -> Rgb {
+pub(crate) const fn rgb(hex: u32) -> Rgb {
     Rgb { r: (hex >> 16) as u8, g: (hex >> 8) as u8, b: hex as u8 }
 }
 
-/// Oryxis Dark, with its text in a neutral light grey: teal on black is
-/// hard to read at a phone's size.
-const FOREGROUND: Rgb = rgb(0xD5DBD8);
-const BACKGROUND: Rgb = rgb(0x0E1211);
-const CURSOR: Rgb = rgb(0x22C0B0);
-const ANSI: [Rgb; 16] = [
-    rgb(0x2E3330),
-    rgb(0xF2666B),
-    rgb(0x4DD18C),
-    rgb(0xF2C74D),
-    rgb(0x73A6F2),
-    rgb(0xBF8CE6),
-    rgb(0x33BFB3),
-    rgb(0xCCD1CC),
-    rgb(0x666B66),
-    rgb(0xFF8C8C),
-    rgb(0x66E6A6),
-    rgb(0xFFE073),
-    rgb(0x8CBFFF),
-    rgb(0xD9ADFA),
-    rgb(0x54D9C7),
-    rgb(0xEDF0ED),
-];
+/// What a program's colour numbers mean.
+#[derive(Clone)]
+pub(crate) struct Palette {
+    pub foreground: Rgb,
+    pub background: Rgb,
+    pub cursor: Rgb,
+    pub ansi: [Rgb; 16],
+}
 
-fn default_color(index: usize) -> Rgb {
-    match index {
-        0..=15 => ANSI[index],
-        16..=231 => {
-            let level = |v: usize| if v == 0 { 0 } else { (v * 40 + 55) as u8 };
-            let i = index - 16;
-            Rgb { r: level(i / 36), g: level(i / 6 % 6), b: level(i % 6) }
+impl From<ThemeColors> for Palette {
+    fn from(colors: ThemeColors) -> Self {
+        let part = |v: f32| (v * 255.0).round() as u8;
+        let rgb = |c: terminal_theme::Rgb| Rgb { r: part(c.r), g: part(c.g), b: part(c.b) };
+        Self {
+            foreground: rgb(colors.foreground),
+            background: rgb(colors.background),
+            cursor: rgb(colors.cursor),
+            ansi: colors.ansi.map(rgb),
         }
-        232..=255 => {
-            let v = ((index - 232) * 10 + 8) as u8;
-            Rgb { r: v, g: v, b: v }
-        }
-        i if i == NamedColor::Background as usize => BACKGROUND,
-        i if i == NamedColor::Cursor as usize => CURSOR,
-        i if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize).contains(&i) => {
-            blend(ANSI[i - NamedColor::DimBlack as usize], BACKGROUND)
-        }
-        _ => FOREGROUND,
     }
 }
 
-fn resolve(color: Color, set: &Colors, bold: bool) -> Rgb {
-    let index = match color {
-        Color::Spec(rgb) => return rgb,
-        Color::Indexed(i) => usize::from(i),
-        // Bold brightens the eight basic colours, as terminals always have.
-        Color::Named(named) if bold => named.to_bright() as usize,
-        Color::Named(named) => named as usize,
-    };
-    set[index].unwrap_or_else(|| default_color(index))
+impl Default for Palette {
+    /// Oryxis Dark, with its text in a neutral light grey: teal on black
+    /// is hard to read at a phone's size.
+    fn default() -> Self {
+        let dark = Palette::from(TerminalTheme::OryxisDark.colors());
+        Self { foreground: rgb(0xD5DBD8), cursor: rgb(0x22C0B0), ..dark }
+    }
+}
+
+impl Palette {
+    fn color(&self, index: usize) -> Rgb {
+        match index {
+            0..=15 => self.ansi[index],
+            16..=231 => {
+                let level = |v: usize| if v == 0 { 0 } else { (v * 40 + 55) as u8 };
+                let i = index - 16;
+                Rgb { r: level(i / 36), g: level(i / 6 % 6), b: level(i % 6) }
+            }
+            232..=255 => {
+                let v = ((index - 232) * 10 + 8) as u8;
+                Rgb { r: v, g: v, b: v }
+            }
+            i if i == NamedColor::Background as usize => self.background,
+            i if i == NamedColor::Cursor as usize => self.cursor,
+            i if (NamedColor::DimBlack as usize..=NamedColor::DimWhite as usize).contains(&i) => {
+                blend(self.ansi[i - NamedColor::DimBlack as usize], self.background)
+            }
+            _ => self.foreground,
+        }
+    }
+
+    fn resolve(&self, color: Color, set: &Colors, bold: bool) -> Rgb {
+        let index = match color {
+            Color::Spec(rgb) => return rgb,
+            Color::Indexed(i) => usize::from(i),
+            // Bold brightens the eight basic colours, as terminals always have.
+            Color::Named(named) if bold => named.to_bright() as usize,
+            Color::Named(named) => named as usize,
+        };
+        set[index].unwrap_or_else(|| self.color(index))
+    }
 }
 
 /// Two thirds of the way from `under` to `over`.
@@ -524,7 +561,7 @@ fn blend(over: Rgb, under: Rgb) -> Rgb {
     Rgb { r: mix(over.r, under.r), g: mix(over.g, under.g), b: mix(over.b, under.b) }
 }
 
-fn argb(c: Rgb) -> u32 {
+pub(crate) fn argb(c: Rgb) -> u32 {
     u32::from_be_bytes([0xff, c.r, c.g, c.b])
 }
 
@@ -544,19 +581,40 @@ mod tests {
 
     #[test]
     fn a_frame_carries_text_colours_and_the_cursor() {
+        let Palette { foreground, background, ansi, .. } = Palette::default();
         let mut t = Terminal::new(20, 4);
         t.feed("\x1b[1;31mred\x1b[0m 漢e\u{301}\r\n\x1b[7mx".as_bytes());
         let f = t.frame();
         assert_eq!(f.cells.len(), 20 * 4 * CELL_BYTES);
-        assert_eq!(cell(&f, 0, 0), ('r', FLAG_BOLD, argb(ANSI[9]), argb(BACKGROUND)));
+        assert_eq!(cell(&f, 0, 0), ('r', FLAG_BOLD, argb(ansi[9]), argb(background)));
         let wide = cell(&f, 4, 0);
         assert_eq!((wide.0, wide.1), ('漢', FLAG_WIDE));
         assert_eq!(cell(&f, 5, 0).0, ' ');
         assert_eq!((f.combining[0].col, f.combining[0].marks.as_str()), (6, "\u{301}"));
         let inverse = cell(&f, 0, 1);
-        assert_eq!((inverse.2, inverse.3), (argb(BACKGROUND), argb(FOREGROUND)));
+        assert_eq!((inverse.2, inverse.3), (argb(background), argb(foreground)));
         let cursor = f.cursor.unwrap();
         assert_eq!((cursor.row, cursor.col), (1, 1));
+    }
+
+    #[test]
+    fn a_look_changes_what_is_already_there() {
+        let mut t = Terminal::new(20, 4);
+        t.feed(b"\x1b[32mgreen");
+        let paper = Palette::from(TerminalTheme::GithubLight.colors());
+        t.set_look(paper.clone(), ScreenCursorShape::Bar);
+        let f = t.frame();
+        assert_eq!(f.background, argb(paper.background));
+        assert_eq!(cell(&f, 0, 0).2, argb(paper.ansi[2]));
+        let cursor = f.cursor.unwrap();
+        assert_eq!((cursor.shape, cursor.color), (ScreenCursorShape::Bar, argb(paper.cursor)));
+        // A program asks for the background, to choose colours that show on it.
+        let Rgb { r, g, b } = paper.background;
+        let answer = String::from_utf8(t.feed(b"\x1b]11;?\x07").replies).unwrap();
+        assert!(answer.contains(&format!("rgb:{r:02x}{r:02x}/{g:02x}{g:02x}/{b:02x}{b:02x}")), "{answer:?}");
+        // One that asks for a cursor still gets it.
+        t.feed(b"\x1b[4 q");
+        assert_eq!(t.frame().cursor.unwrap().shape, ScreenCursorShape::Underline);
     }
 
     #[test]

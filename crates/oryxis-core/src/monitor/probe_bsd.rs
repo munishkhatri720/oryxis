@@ -19,7 +19,7 @@ use super::probe::RawMount;
 /// FreeBSD `sysctl -n kern.cp_time`: `user nice sys intr idle` in ticks,
 /// the same shape as Linux's `/proc/stat` line, so it feeds the very
 /// same delta arithmetic.
-pub(crate) fn parse_cp_time(text: &str) -> Option<(u64, u64)> {
+pub fn parse_cp_time(text: &str) -> Option<(u64, u64)> {
     let line = text.lines().find(|l| {
         let mut f = l.split_whitespace();
         f.clone().count() >= 5 && f.all(|t| t.parse::<u64>().is_ok())
@@ -44,7 +44,7 @@ pub(crate) fn parse_cp_time(text: &str) -> Option<(u64, u64)> {
 /// another process without paging" figure, matching what Activity
 /// Monitor calls memory used. Free / inactive / speculative pages are
 /// reclaimable, so they count as available.
-pub(crate) fn parse_vm_stat(text: &str) -> Option<MemStat> {
+pub fn parse_vm_stat(text: &str) -> Option<MemStat> {
     let page_size = text
         .lines()
         .find(|l| l.contains("page size of"))
@@ -87,7 +87,7 @@ pub(crate) fn parse_vm_stat(text: &str) -> Option<MemStat> {
 /// `sysctl -n vm.loadavg` on both macOS and FreeBSD: `{ 0.42 0.35 0.31 }`.
 /// Process counts have no equivalent here, so they read as zero and the
 /// UI omits that row.
-pub(crate) fn parse_sysctl_loadavg(text: &str) -> Option<LoadStat> {
+pub fn parse_sysctl_loadavg(text: &str) -> Option<LoadStat> {
     let inner = text.trim().trim_start_matches('{').trim_end_matches('}');
     let mut f = inner.split_whitespace();
     let one = f.next()?.parse::<f32>().ok()?;
@@ -102,7 +102,7 @@ pub(crate) fn parse_sysctl_loadavg(text: &str) -> Option<LoadStat> {
 /// `<Link#N>` rows are counted (they carry the interface totals); taking
 /// every row would multiply the figures. Loopback is excluded like the
 /// Linux path.
-pub(crate) fn parse_netstat_ib(text: &str) -> Option<(u64, u64)> {
+pub fn parse_netstat_ib(text: &str) -> Option<(u64, u64)> {
     let mut rx = 0u64;
     let mut tx = 0u64;
     let mut saw_any = false;
@@ -131,7 +131,7 @@ pub(crate) fn parse_netstat_ib(text: &str) -> Option<(u64, u64)> {
 /// macOS prints `{ sec = 1700000000, usec = 0 } Tue Nov...`; FreeBSD the
 /// same shape. Remote "now" is read on the host rather than locally, so
 /// a clock skew between the two machines can't turn into a wrong uptime.
-pub(crate) fn parse_boottime(text: &str) -> Option<u64> {
+pub fn parse_boottime(text: &str) -> Option<u64> {
     let now = text.lines().find_map(|l| {
         l.trim().strip_prefix("Now:")?.trim().parse::<u64>().ok()
     })?;
@@ -151,7 +151,7 @@ pub(crate) fn parse_boottime(text: &str) -> Option<u64> {
 ///
 /// Process names are not available here (`netstat -p` on BSD selects a
 /// protocol rather than showing PIDs), so every row is unnamed.
-pub(crate) fn parse_netstat_an(text: &str) -> Vec<PortStat> {
+pub fn parse_netstat_an(text: &str) -> Vec<PortStat> {
     let mut out: Vec<PortStat> = Vec::new();
     for line in text.lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
@@ -210,7 +210,7 @@ pub(crate) fn parse_netstat_an(text: &str) -> Vec<PortStat> {
 /// The extra columns are all to the RIGHT of Available, so `used` is
 /// derived here exactly as `probe::parse_df` derives it (issue #139):
 /// `total - available`, reserved blocks counted as used.
-pub(crate) fn parse_df_bsd(text: &str) -> Vec<RawMount> {
+pub fn parse_df_bsd(text: &str) -> Vec<RawMount> {
     let mut out = Vec::new();
     for line in text.lines().skip(1) {
         let f: Vec<&str> = line.split_whitespace().collect();

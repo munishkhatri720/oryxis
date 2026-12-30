@@ -11,7 +11,10 @@ automatic locking; a dark and a light theme; an encrypted backup in a private Gi
 Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sync with other devices, over the
 local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
-copying between hosts; local, remote and SOCKS port forwards.
+copying between hosts; local, remote and SOCKS port forwards. Live numbers of a
+server; per-host startup command, variables, agent forwarding and proxy; the
+desktop's terminal themes; snippets with variables, on several shells at once;
+hosts from an `~/.ssh/config`.
 
 ## Install
 

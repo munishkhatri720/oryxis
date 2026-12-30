@@ -262,7 +262,8 @@ fun EditIdentity(identity: Identity?, ui: UiState, model: AppModel, onBack: () -
 }
 
 @Composable
-fun Snippets(ui: UiState, model: AppModel) =
+fun Snippets(ui: UiState, model: AppModel) {
+    val anyOpen = openShells(ui.tabs).isNotEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = Space.small, bottom = Space.button)) {
         if (ui.library.snippets.isEmpty()) {
             item {
@@ -276,9 +277,13 @@ fun Snippets(ui: UiState, model: AppModel) =
             ItemRow(
                 snippet.label, shape, { IconTile(R.drawable.ic_snippet) }, enabled = snippet.simple,
                 onClick = { model.show(Page.EditSnippet(snippet)) },
+                trailing = if (!snippet.simple || !anyOpen) null else {
+                    { TextButton({ model.show(Page.RunSnippet(snippet)) }) { Text(stringResource(R.string.run)) } }
+                },
             ) { if (snippet.simple) CommandLine(snippet) else Text(stringResource(R.string.several_steps)) }
         }
     }
+}
 
 @Composable
 fun CommandLine(snippet: Snippet) = Text(
@@ -300,6 +305,7 @@ fun EditSnippet(snippet: Snippet?, ui: UiState, model: AppModel, onBack: () -> U
         FormSection {
             Field(stringResource(R.string.name), label) { label = it }
             CodeField(stringResource(R.string.command), command) { command = it }
+            Hint(stringResource(R.string.variables_text))
         }
         if (snippet != null) DeleteButton(snippet.label, !ui.busy) { model.delete(snippet) }
     }
