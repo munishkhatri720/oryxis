@@ -5,10 +5,12 @@
 //! synced host means the same thing on both. UniFFI writes the Kotlin
 //! side from the types exported here.
 
+mod activity;
 #[cfg(target_os = "android")]
 mod android;
 mod appearance;
 mod backup;
+mod desktop;
 mod dial;
 mod error;
 mod files;
@@ -29,9 +31,14 @@ mod terminal;
 mod vault;
 
 pub use appearance::{standard_terminal_colors, TerminalColors};
+pub use activity::ShellActivity;
 pub use backup::{
     backup_folder_typed, new_repository_page, new_token_page, suggest_passphrase, BackupAccount, BackupProblem,
     BackupStatus, RecoverySheet,
+};
+pub use desktop::{
+    DesktopButton, DesktopChanges, DesktopKind, DesktopListener, DesktopModifiers, DesktopPointer, DesktopSession,
+    DesktopTile, RemoteDesktop,
 };
 pub use error::MobileError;
 pub use files::{FileBrowser, FileKind, Progress, RemoteFile};

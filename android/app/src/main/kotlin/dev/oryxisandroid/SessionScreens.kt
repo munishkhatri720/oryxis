@@ -20,11 +20,11 @@ import uniffi.oryxis_mobile.Host
  *  it was connected to. */
 fun UiState.latest(host: Host) = library.hosts.find { it.id == host.id } ?: host
 
-/** What was opened and not closed yet: shells and file browsers. */
+/** What was opened and not closed yet: shells, remote desktops and file browsers. */
 @Composable
 fun Sessions(ui: UiState, model: AppModel, onHosts: () -> Unit) =
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = Space.page)) {
-        if (ui.tabs.isEmpty() && ui.browsers.isEmpty()) {
+        if (ui.tabs.isEmpty() && ui.browsers.isEmpty() && ui.desktops.isEmpty()) {
             item {
                 EmptyState(R.string.no_sessions, R.string.no_sessions_text, stringResource(R.string.choose_host), onHosts) {
                     Picture(R.drawable.ic_session)
@@ -36,6 +36,13 @@ fun Sessions(ui: UiState, model: AppModel, onHosts: () -> Unit) =
             rows(ui.tabs) { tab, shape ->
                 val status by tab.status.collectAsStateWithLifecycle()
                 SessionRow(ui.latest(tab.host), status, shape, { model.show(tab) }) { model.close(tab) }
+            }
+        }
+        if (ui.desktops.isNotEmpty()) {
+            label { stringResource(R.string.remote_desktops) }
+            rows(ui.desktops) { desktop, shape ->
+                val status by desktop.status.collectAsStateWithLifecycle()
+                SessionRow(ui.latest(desktop.host), status, shape, { model.show(Page.Desktop(desktop)) }) { model.close(desktop) }
             }
         }
         if (ui.browsers.isNotEmpty()) {

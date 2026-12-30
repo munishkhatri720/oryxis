@@ -55,6 +55,35 @@ pub(crate) fn input_events(db: &mut Database, batch: Vec<RdpInput>, width: u16, 
     events
 }
 
+/// For a server that takes no Unicode keyboard events (xrdp before 0.10):
+/// the characters of `batch` as the keys that type them on a US layout,
+/// where there is one.
+pub(crate) fn characters_as_keys(batch: Vec<RdpInput>) -> Vec<RdpInput> {
+    const SHIFT: u8 = 0x2a;
+    let key = |code, down| match down {
+        true => RdpInput::KeyPressed { code, extended: false, keysym: 0 },
+        false => RdpInput::KeyReleased { code, extended: false, keysym: 0 },
+    };
+    let mut keys = Vec::with_capacity(batch.len());
+    for input in batch {
+        let (c, down) = match input {
+            RdpInput::UnicodePressed(c) => (c, true),
+            RdpInput::UnicodeReleased(c) => (c, false),
+            other => {
+                keys.push(other);
+                continue;
+            }
+        };
+        match oryxis_desktop::us_key(c) {
+            None => keys.push(input),
+            Some((code, false)) => keys.push(key(code, down)),
+            Some((code, true)) if down => keys.extend([key(SHIFT, true), key(code, true)]),
+            Some((code, true)) => keys.extend([key(code, false), key(SHIFT, false)]),
+        }
+    }
+    keys
+}
+
 /// The IronRDP operation of a plain event; `None` for the ones
 /// [`input_events`] handles itself. Pointer positions are clamped to the
 /// desktop.
@@ -105,6 +134,20 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_server_without_unicode_gets_the_us_keys() {
+        let typed = characters_as_keys(vec![
+            RdpInput::UnicodePressed('A'),
+            RdpInput::UnicodeReleased('A'),
+            RdpInput::UnicodePressed('\u{e9}'),
+            RdpInput::MouseMove { x: 1, y: 2 },
+        ]);
+        let mut db = Database::new();
+        let events = input_events(&mut db, typed[..4].to_vec(), 640, 480);
+        assert_eq!(keys(&events), vec![(false, 0x2a), (false, 0x1e), (true, 0x1e), (true, 0x2a)]);
+        assert_eq!(typed[4..], [RdpInput::UnicodePressed('\u{e9}'), RdpInput::MouseMove { x: 1, y: 2 }]);
     }
 
     #[test]

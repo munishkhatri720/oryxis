@@ -133,6 +133,7 @@ fun Hosts(ui: UiState, model: AppModel, closed: MutableSet<String>) {
 
 /** What can be done with a host, from the top of its menu down. */
 private fun hostActions(host: Host, ui: UiState, model: AppModel, onDelete: () -> Unit): List<MenuEntry> = buildList {
+    if (host.desktop != null) return desktopActions(host, model, onDelete)
     // The editor knows nothing of the others.
     if (!host.supported) return@buildList
     ui.tabs.lastOrNull { it.host.id == host.id && it.status.value == Tab.Status.Open }?.let { tab ->
@@ -254,15 +255,15 @@ private fun HostRow(host: Host, shape: Shape, ui: UiState, model: AppModel, onMo
     host.label,
     shape,
     icon = { HostIconWithDot(host, ui.tabs) },
-    enabled = host.supported,
-    onLongClick = if (host.supported) onMore else null,
-    onClick = { model.connect(host) },
-    trailing = if (!host.supported) null else {
+    enabled = usable(host),
+    onLongClick = if (usable(host)) onMore else null,
+    onClick = { if (host.desktop != null) model.openDesktop(host) else model.connect(host) },
+    trailing = if (!usable(host)) null else {
         { IconButton(onMore) { Icon(Icons.Filled.MoreVert, stringResource(R.string.actions_for, host.label)) } }
     },
 ) {
     Text(
-        if (host.supported) address(host) else stringResource(R.string.unsupported),
+        host.desktop?.let { desktopAddress(host, it) } ?: if (host.supported) address(host) else stringResource(R.string.unsupported),
         maxLines = 2, overflow = TextOverflow.Ellipsis,
     )
 }
@@ -385,6 +386,9 @@ fun EditHost(host: Host?, ui: UiState, model: AppModel, onBack: () -> Unit, copy
             )
         },
     ) {
+        if (host == null && copyOf == null) {
+            SideButton(R.string.new_desktop_instead, R.drawable.ic_desktop) { model.show(Page.EditDesktop(null)) }
+        }
         FormSection(R.string.server) {
             ProtocolOptions(protocol, port, { port = it }) { protocol = it }
             Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {

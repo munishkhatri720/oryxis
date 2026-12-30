@@ -333,6 +333,41 @@
     <string name="open_on_network">Everyone on the same network as this phone can use this port.</string>
     <string name="open_on_server">Everyone who can reach the server can use this port, if the server allows it.</string>
 
+    <!-- Remote desktops -->
+    <string name="remote_desktops">Remote desktops</string>
+    <string name="new_desktop_instead">Remote desktop instead (VNC, RDP)</string>
+    <string name="new_desktop">New remote desktop</string>
+    <string name="edit_desktop">Edit remote desktop</string>
+    <string name="protocol">Protocol</string>
+    <string name="through_ssh_host">Through an SSH host</string>
+    <string name="connect_directly">No, connect directly</string>
+    <string name="through_ssh_text">The connection goes through SSH, encrypted up to that host. The address is the one that host knows the desktop by, 127.0.0.1 for its own.</string>
+    <string name="vnc_unencrypted">Most VNC servers do not encrypt: others on the network can see the screen and what you type. Choose an SSH host to go through, if you have one.</string>
+    <string name="rdp_encrypted">RDP is encrypted. The first connection shows the server\'s certificate to compare.</string>
+    <string name="vnc_username">Most VNC servers have none.</string>
+    <string name="the_way_there">Connection</string>
+    <string name="desktop_ask_password">Leave it empty to be asked when you connect.</string>
+    <string name="share_clipboard">Share copied text with the desktop</string>
+    <string name="view_only">Only watch, send no keys or taps</string>
+    <string name="unencrypted_title">Not encrypted</string>
+    <string name="unencrypted_text">%1$s offers no encryption that proves who it is. Others on the network could see the screen, what you type and maybe the password. It is safer to edit the host and go through an SSH host.</string>
+    <string name="unencrypted_connect">Connect anyway</string>
+    <string name="desktop_picture">Remote desktop</string>
+    <string name="desktop_controls">Show the controls</string>
+    <string name="desktop_full_screen">Full screen</string>
+    <string name="desktop_reconnecting">The connection was lost. Connecting again…</string>
+    <string name="desktop_use_touch">Touch the desktop directly</string>
+    <string name="desktop_use_touchpad">Use the screen as a touchpad</string>
+    <string name="desktop_type_clipboard">Type the copied text</string>
+    <string name="desktop_send_clipboard">Send to the desktop\'s clipboard</string>
+    <string name="desktop_fit">Fit the desktop to this screen</string>
+    <string name="desktop_show_all">Show the whole desktop</string>
+    <string name="desktop_gestures">Gestures</string>
+    <string name="desktop_touchpad_text">Move one finger to move the pointer.\n\nTap to click. Tap with two fingers for a right click, with three for the middle button.\n\nTouch and hold, then move, to drag.\n\nMove two fingers to scroll. Pinch to zoom. Move three fingers to move the picture.\n\nTap Win twice to press it alone.</string>
+    <string name="desktop_touch_text">Tap where you want to click. Touch and hold, or tap with two fingers, for a right click.\n\nMove one finger to drag.\n\nMove two fingers to scroll. Pinch to zoom. Move three fingers to move the picture.\n\nTap Win twice to press it alone.</string>
+    <string name="key_shift">Shift</string>
+    <string name="key_win">Win</string>
+    <string name="key_ctrl_alt_del">Ctrl+Alt+Del</string>
     <!-- The look of the app. -->
     <string name="sessions">Sessions</string>
     <string name="lock_the_app">Lock now</string>
@@ -389,8 +424,8 @@
     <string name="live_full">Full</string>
     <string name="live_counts">No names</string>
     <string name="live_off">Off</string>
-    <string name="live_full_help">Open connections and copies show around the camera or in the status bar, on phones that have a place for them. Names are left out while the phone or the vault is locked.</string>
-    <string name="live_counts_help">As a number of connections, without the names of hosts and files.</string>
+    <string name="live_full_help">What a command is doing, how busy the server is and how far a copy is show around the camera or in the status bar, on phones that have a place for them. The server is asked for its numbers every 15 seconds while the screen is on. Names are left out while the phone or the vault is locked.</string>
+    <string name="live_counts_help">The same without the names of hosts and files, and without the server\'s numbers.</string>
     <string name="live_off_help">Only as an ordinary notification, without names of hosts and files.</string>
     <string name="live_allow">Allow it in Android\'s settings</string>
     <string name="disconnected">Disconnected</string>
@@ -400,7 +435,37 @@
     <string name="live_uploading">Uploading</string>
     <string name="live_downloading">Downloading</string>
     <string name="percent">%1$d%%</string>
-    <string name="cancel_transfers">Cancel copying</string>
+    <string name="live_connected">Connected</string>
+    <string name="live_asks">Your answer is needed</string>
+    <string name="live_asks_on">%1$s needs your answer</string>
+    <string name="live_asks_help">A command waits for you to type something</string>
+    <string name="live_answer">Answer</string>
+    <string name="live_input">Input?</string>
+    <string name="live_running">Command running</string>
+    <string name="live_running_on">Running on %1$s</string>
+    <string name="live_running_help">Tap to see its output</string>
+    <string name="live_stop">Stop (Ctrl+C)</string>
+    <string name="live_finished">Command finished</string>
+    <string name="live_finished_on">Finished on %1$s</string>
+    <string name="live_took">It took %1$s</string>
+    <string name="live_open">Open</string>
+    <string name="live_done">Done</string>
+    <string name="live_failed">Failed</string>
+    <string name="live_cpu">CPU %1$d%%</string>
+    <string name="live_memory">Memory %1$d%%</string>
+    <string name="live_disk">Disk %1$d%%</string>
+    <string name="live_counting">Counting the files…</string>
+    <string name="live_of">%1$s of %2$s</string>
+    <string name="live_speed">%1$s/s</string>
+    <string name="live_left">%1$s left</string>
+    <plurals name="live_copied">
+        <item quantity="one">Copied %1$d item</item>
+        <item quantity="other">Copied %1$d items</item>
+    </plurals>
+    <plurals name="live_not_copied">
+        <item quantity="one">%1$d item was not copied</item>
+        <item quantity="other">%1$d items were not copied</item>
+    </plurals>
     <plurals name="copying_files">
         <item quantity="one">Copying %1$d item</item>
         <item quantity="other">Copying %1$d items</item>
@@ -504,7 +569,6 @@
         <item quantity="other">Import %1$d hosts</item>
     </plurals>
     <!-- Mosh and Telnet. -->
-    <string name="protocol">Protocol</string>
     <string name="protocol_mosh">Mosh: stays through network changes</string>
     <string name="protocol_telnet">Telnet: for old devices</string>
     <string name="mosh_text">The shell stays when the phone sleeps or changes between Wi-Fi and mobile data. The host needs the package \"mosh\", and must be reachable over UDP, usually on port 60001, also when the login goes through a jump host.</string>

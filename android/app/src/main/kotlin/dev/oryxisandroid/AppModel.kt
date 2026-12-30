@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.PersistableBundle
+import android.os.PowerManager
 import android.os.SystemClock
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -40,6 +41,7 @@ import uniffi.oryxis_mobile.BackupStatus
 import uniffi.oryxis_mobile.BrowserSignIn
 import uniffi.oryxis_mobile.ConfigHost
 import uniffi.oryxis_mobile.ConnectPrompts
+import uniffi.oryxis_mobile.DesktopKind
 import uniffi.oryxis_mobile.Forward
 import uniffi.oryxis_mobile.ForwardDraft
 import uniffi.oryxis_mobile.Host
@@ -58,6 +60,7 @@ import uniffi.oryxis_mobile.PairingOffer
 import uniffi.oryxis_mobile.Peer
 import uniffi.oryxis_mobile.RecoverySheet
 import uniffi.oryxis_mobile.SavedProxy
+import uniffi.oryxis_mobile.ShellActivity
 import uniffi.oryxis_mobile.Snippet
 import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.SyncListener
@@ -85,6 +88,8 @@ sealed interface Page {
     data class RunSnippet(val snippet: Snippet) : Page
     data object TerminalLook : Page
     data object SshConfig : Page
+    data class EditDesktop(val host: Host?, val copyOf: Host? = null) : Page
+    data class Desktop(val desktop: dev.oryxisandroid.Desktop) : Page
     data object GenerateKey : Page
     data object ImportKey : Page
     data object Servers : Page
@@ -106,6 +111,7 @@ sealed interface Page {
 sealed interface Question {
     data class HostKey(val prompt: HostKeyPrompt, val answer: CompletableDeferred<HostKeyDecision>) : Question
     data class Login(val prompt: LoginPrompt, val answer: CompletableDeferred<List<String>?>) : Question
+    data class Unencrypted(val host: Host, val answer: CompletableDeferred<Boolean>) : Question
 }
 
 /** What the open vault holds. */
@@ -157,6 +163,7 @@ data class UiState(
     val copied: Copied? = null,
     /** The port forwards that were turned on, by their rule. */
     val forwards: Map<String, ForwardRun> = emptyMap(),
+    val desktops: List<Desktop> = emptyList(),
 )
 
 /** Lives as long as the process. Called on the main thread. */
@@ -172,7 +179,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     @OptIn(ExperimentalCoroutinesApi::class)
     private val open: Flow<List<String>> = state.map { ui ->
         ui.tabs.map { it.host.label to it.status } + ui.browsers.map { it.host.label to it.status } +
-            ui.forwards.values.map { it.name to it.status }
+            ui.forwards.values.map { it.name to it.status } + ui.desktops.map { it.host.label to it.status }
     }.distinctUntilChanged().flatMapLatest { all ->
         if (all.isEmpty()) {
             flowOf(emptyList())
@@ -184,16 +191,39 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     /** The last shell that ended while the app was not in sight. */
     private val lost = MutableStateFlow<Lost?>(null)
 
+    /** What came of the copies that ended while the app was not in sight. */
+    private val copied = MutableStateFlow<CopyEnd?>(null)
+
+    private val doing = MutableStateFlow<Doing?>(null)
+    private var away: Job? = null
+
+    private fun canSeeNumbers() = settings.liveMode.value == LiveMode.Full && state.value.phase == Phase.Open &&
+        app.getSystemService(PowerManager::class.java).isInteractive
+
+    /** Ctrl+C for what runs on [hostId]. */
+    fun interrupt(hostId: String) {
+        state.value.tabs.filter { it.host.id == hostId && it.session.value?.activity() is ShellActivity.Running }
+            .forEach(Tab::interrupt)
+    }
+
+    /** The shells and the files of [hostId]. */
+    fun disconnectHost(hostId: String) {
+        state.value.tabs.filter { it.host.id == hostId }.forEach { it.disconnect() }
+        state.value.browsers.filter { it.host.id == hostId }.forEach { it.close() }
+    }
+
     /** What the notification of the open connections tells. */
     val live: Flow<LiveStatus> =
         combine(
             open, copying(state.map { it.browsers }), lost, state.map { it.phase }.distinctUntilChanged(),
-        ) { hosts, copying, lost, phase ->
+            combine(copied, doing, ::Pair),
+        ) { hosts, copying, lost, phase, (copied, doing) ->
             // Locked, the app shows nothing of the vault, there neither.
             val told = phase == Phase.Open
             LiveStatus(
                 hosts.size, if (told) hosts.distinct().filter { it.isNotEmpty() } else emptyList(),
                 if (told) copying else copying?.copy(name = ""), if (told) lost else lost?.copy(name = ""),
+                if (told) copied else copied?.copy(name = ""), if (told) doing else doing?.nameless(),
             )
         }.distinctUntilChanged()
 
@@ -203,6 +233,16 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private lateinit var vault: MobileVault
 
     init {
+        scope.launch {
+            watchCopies(state.map { it.browsers }) { end ->
+                if (leftAt == null) return@watchCopies
+                copied.value = end
+                scope.launch {
+                    delay(TELL_LOST)
+                    copied.compareAndSet(end, null)
+                }
+            }
+        }
         work {
             // Left by a process that was ended in the middle of a transfer.
             Browser.transferFolder(app).deleteRecursively()
@@ -245,8 +285,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.browsers.forEach(Browser::forgetUnfinished)
         state.update {
             it.copy(
-                phase = Phase.Locked, library = Library(), copies = null, page = null, account = null, offer = null,
-                error = null,
+                phase = Phase.Locked, library = Library(), copies = null, account = null, offer = null,
+                // A remote desktop is there again after the unlock.
+                page = it.page as? Page.Desktop, error = null,
             )
         }
     }
@@ -264,6 +305,12 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     fun leftForeground() {
         leftFor = lockDelay()
         leftAt = SystemClock.elapsedRealtime().also(::lockAfterLeaving)
+        away?.cancel()
+        away = scope.launch {
+            // The one that was on the screen before the others.
+            val shells = { state.value.run { listOfNotNull(current) + (tabs.reversed() - setOfNotNull(current)) } }
+            Away(shells, ::canSeeNumbers).watch { doing.value = it }
+        }
     }
 
     private fun lockAfterLeaving(at: Long) {
@@ -281,27 +328,35 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         leftAt?.let { if (SystemClock.elapsedRealtime() - it >= leftFor) lock() }
         leftAt = null
         leavingBriefly = false
+        away?.cancel()
+        doing.value = null
         // What is open and what is not can be seen now.
         forgetLost()
-        reconnectWanted()
+        goWhereWanted()
     }
 
     fun forgetLost() {
         lost.value = null
+        copied.value = null
     }
 
-    /** The host to connect to again, once the app is there and unlocked. */
-    private var wanted: String? = null
+    /** The host to go to, once the app is there and unlocked; `true` for its
+     *  files, else to its shell, connected again if that ended. */
+    private var wanted: Pair<String, Boolean>? = null
 
-    fun reconnect(hostId: String) {
-        wanted = hostId
-        reconnectWanted()
+    fun goTo(hostId: String, files: Boolean) {
+        wanted = hostId to files
+        goWhereWanted()
     }
 
-    private fun reconnectWanted() {
-        val id = wanted ?: return
+    private fun goWhereWanted() {
+        val (id, files) = wanted ?: return
         if (leftAt != null || state.value.phase != Phase.Open) return
         wanted = null
+        if (files) {
+            state.value.library.hosts.find { it.id == id }?.let(::browse)
+            return
+        }
         val tabs = state.value.tabs.filter { it.host.id == id }
         val open = tabs.find { it.status.value !is Tab.Status.Ended }
         when {
@@ -392,10 +447,10 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.update { it.copy(page = null) }
     }
 
-    private suspend fun opened(page: Page? = null) {
+    private suspend fun opened(page: Page? = state.value.page as? Page.Desktop) {
         refresh()
         state.update { it.copy(phase = Phase.Open, page = page, account = null) }
-        reconnectWanted()
+        goWhereWanted()
         try {
             vault.startSync(this)
             refreshCopies()
@@ -691,6 +746,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.tabs.forEach { it.disconnect() }
         state.value.browsers.forEach { it.close() }
         state.value.forwards.values.forEach { it.stop() }
+        state.value.desktops.forEach { it.disconnect() }
         cancelSignIn()
     }
 
@@ -738,6 +794,60 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun stop(rule: Forward) {
         state.value.forwards[rule.id]?.stop()
+    }
+
+    // Remote desktops.
+
+    /** The addresses the person agreed to use without encryption, as long
+     *  as the app runs. */
+    private val unencrypted = mutableSetOf<Pair<String, UShort>>()
+
+    fun openDesktop(asked: Host) {
+        // As it is now: it may have been edited since.
+        val host = state.value.library.hosts.find { it.id == asked.id } ?: asked
+        val old = state.value.desktops.find { it.host.id == host.id }
+        val desktop = old?.takeIf { it.status.value !is Tab.Status.Ended } ?: dialDesktop(host)
+        state.update { it.copy(desktops = it.desktops.filter { open -> open !== old } + desktop) }
+        show(Page.Desktop(desktop))
+        SessionService.start(app)
+    }
+
+    fun close(desktop: Desktop) {
+        desktop.disconnect()
+        state.update {
+            it.copy(desktops = it.desktops - desktop, page = it.page.takeIf { page -> page != Page.Desktop(desktop) })
+        }
+    }
+
+    private fun dialDesktop(host: Host): Desktop {
+        lateinit var desktop: Desktop
+        val agree = suspend {
+            withContext(Dispatchers.Main) {
+                val address = host.hostname to host.port
+                val yes = address in unencrypted || ask { Question.Unencrypted(host, it) }
+                if (yes) unencrypted += address
+                yes
+            }
+        }
+        desktop = Desktop(host, agree) { text ->
+            scope.launch {
+                // Only the desktop the person is looking at may do that.
+                if (state.value.run { phase == Phase.Open && page == Page.Desktop(desktop) } && leftAt == null) copy(text)
+            }
+        }
+        desktop.dial = scope.launch {
+            try {
+                val size = DesktopSize.ofScreen(host.desktop?.kind ?: DesktopKind.VNC)
+                desktop.opened(
+                    withContext(Dispatchers.Default) {
+                        vault.openDesktop(host.id, size.width, size.height, size.scale, this@AppModel, desktop)
+                    },
+                )
+            } catch (e: MobileException) {
+                desktop.failed(e.message)
+            }
+        }
+        return desktop
     }
 
     private fun dial(host: Host): Tab {

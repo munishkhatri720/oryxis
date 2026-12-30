@@ -12,10 +12,11 @@ Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sy
 local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
 copying between hosts; local, remote and SOCKS port forwards. Shells over SSH,
-Mosh or Telnet; live numbers of a server; per-host startup command, variables,
-agent forwarding and proxy; the desktop's terminal themes; snippets with
-variables, on several shells at once; hosts from an `~/.ssh/config`. Open
-connections and copies show around the camera, on phones that do that.
+Mosh or Telnet; remote desktops over VNC and RDP, directly or through an SSH
+host; live numbers of a server; per-host startup command, variables, agent
+forwarding and proxy; the desktop's terminal themes; snippets with variables,
+on several shells at once; hosts from an `~/.ssh/config`. Open connections and
+copies show around the camera, on phones that do that.
 
 ## Install
 
@@ -40,6 +41,14 @@ change over:
 
 App settings, the fingerprint unlock and paired devices have to be set up
 again.
+
+## Remote desktops
+
+Fingers work as on a touchpad, or touch the desktop directly; *Gestures* in
+the menu of an open one explains both. Most VNC servers do not encrypt, and the
+app asks before it uses one: choose an SSH host to go through instead. What only
+the desktop app can do: sound, shared folders, file transfer, H.264, a Remote
+Desktop Gateway, and logins with Kerberos or Microsoft Entra ID.
 
 ## Backup and sync
 
@@ -177,7 +186,9 @@ cargo test -p oryxis-mobile            # the engine, against a real sshd
 ./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest  # the same, minified as a release
 ```
 
-The local tests need `sshd` and `mosh-server` (`apt install openssh-server mosh`)
-and leave pictures of the screens in `app/build/screens/`.
+The local tests need real servers (`apt install openssh-server mosh openssl
+tigervnc-standalone-server xterm xrdp xdotool
+x11-utils`) and leave pictures of the screens in
+`app/build/screens/`.
 
 Licensed under AGPL-3.0-or-later, like the rest of the repository.

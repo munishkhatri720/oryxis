@@ -36,11 +36,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /** A pairing link, opened from a camera or another app, or the
-     *  notification of a shell that ended. */
+     *  notification of what is open. */
     private fun follow(intent: Intent) {
         // The list of recent apps sends the last one again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        if (intent.action == RECONNECT) intent.getStringExtra(HOST)?.let(model::reconnect)
+        if (intent.action == SHELL || intent.action == FILES) {
+            intent.getStringExtra(HOST)?.let { model.goTo(it, files = intent.action == FILES) }
+        }
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
@@ -55,7 +57,8 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        const val RECONNECT = "reconnect"
+        const val SHELL = "shell"
+        const val FILES = "files"
         const val HOST = "host"
     }
 }

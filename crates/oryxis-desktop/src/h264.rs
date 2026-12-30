@@ -6,6 +6,8 @@
 //!   the user's request and hands in by path; the `openh264` crate loads
 //!   only a file whose hash is one of Cisco's releases.
 //!
+//! - Android: none.
+//!
 //! `None` from [`decoders`] means no H.264 here: the session leaves it out
 //! of what it offers the server.
 
@@ -36,7 +38,7 @@ pub fn decoders(_openh264_library: Option<&Path>) -> Option<H264Factory> {
 
 /// The decoders this machine has: Media Foundation on Windows, Cisco's
 /// library at `openh264_library` elsewhere (none without it).
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 pub fn decoders(openh264_library: Option<&Path>) -> Option<H264Factory> {
     use ironrdp_egfx::decode::{OpenH264Decoder, YuvMatrix};
     let library = openh264_library?.to_path_buf();
@@ -47,4 +49,10 @@ pub fn decoders(openh264_library: Option<&Path>) -> Option<H264Factory> {
             None
         }
     }))
+}
+
+/// No decoder on a phone.
+#[cfg(target_os = "android")]
+pub fn decoders(_openh264_library: Option<&Path>) -> Option<H264Factory> {
+    None
 }

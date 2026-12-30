@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use oryxis_core::monitor::{disks::select_disks, model::RawSnapshot, probe};
-use oryxis_ssh::{MonitorConn, SshError};
+use oryxis_ssh::{MonitorConn, SshError, SshSession};
 
 use crate::vault::parse_id;
 use crate::{dial, prompts, ConnectPrompts, MobileError, MobileVault};
@@ -72,6 +72,12 @@ pub struct Vitals {
 #[derive(uniffi::Object)]
 pub struct HostMonitor {
     connection: MonitorConn,
+    reader: Reader,
+}
+
+/// Makes numbers of what a server prints.
+#[derive(Default)]
+pub(crate) struct Reader {
     /// The disks this host was told to show, on a desktop.
     disks: Option<Vec<String>>,
     before: Mutex<Option<RawSnapshot>>,
@@ -86,7 +92,17 @@ fn percent(value: f32) -> f32 {
     if value.is_finite() { value.clamp(0.0, 100.0) } else { 0.0 }
 }
 
-impl HostMonitor {
+impl Reader {
+    pub fn new(disks: Option<Vec<String>>) -> Self {
+        Self { disks, ..Self::default() }
+    }
+
+    /// Over the login of an open shell. `None` when the server has no answer.
+    pub async fn ask(&self, session: &SshSession) -> Option<Vitals> {
+        let ran = session.exec_capture(&probe::linux_probe_command_vitals(), None, PROBE_TIMEOUT).await?;
+        Some(self.read(&ran.stdout))
+    }
+
     fn read(&self, output: &str) -> Vitals {
         let mut before = self.before.lock().unwrap_or_else(|p| p.into_inner());
         let (sample, now) = probe::parse_linux(output, *before, Instant::now());
@@ -127,7 +143,7 @@ impl HostMonitor {
         let command = probe::linux_probe_command_vitals();
         let ran = self.connection.exec_capture(&command, None, OPEN_TIMEOUT, PROBE_TIMEOUT, None).await;
         match ran {
-            Ok(ran) => Ok(self.read(&ran.stdout)),
+            Ok(ran) => Ok(self.reader.read(&ran.stdout)),
             Err(SshError::ExecTimeout(_)) => {
                 Err(MobileError::Connection("The server took too long to tell how it is doing".into()))
             }
@@ -150,8 +166,11 @@ impl MobileVault {
     ) -> Result<Arc<HostMonitor>, MobileError> {
         let plan = dial::plan(&*self.unlocked()?, parse_id(&host_id)?)?;
         let engine = prompts::attach(plan.engine.clone(), self.shared_store(), prompts, &plan.conn.label);
-        let connection =
-            engine.connect_monitor(&plan.conn, plan.password(), plan.key(), plan.resolver.as_ref()).await?;
-        Ok(Arc::new(HostMonitor { connection, disks: plan.conn.monitor_disks, before: Mutex::default() }))
+        crate::session::with_room(move || async move {
+            let connection =
+                engine.connect_monitor(&plan.conn, plan.password(), plan.key(), plan.resolver.as_ref()).await?;
+            Ok(Arc::new(HostMonitor { connection, reader: Reader::new(plan.conn.monitor_disks) }))
+        })
+        .await
     }
 }

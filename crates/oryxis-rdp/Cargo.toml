@@ -3,6 +3,12 @@ name = "oryxis-rdp"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["audio"]
+# Plays the desktop's sound through the system's audio (cpal). Off for the
+# phone, whose build has neither.
+audio = ["dep:ironrdp-rdpsnd-native"]
+
 [dependencies]
 oryxis-desktop = { path = "../oryxis-desktop" }
 ironrdp-connector = "0.12"
@@ -30,7 +36,7 @@ hickory-resolver = "0.26"
 # Playback through cpal. No opus: its bundled build needs cmake on every
 # target (the cross-built macOS Intel leg included); PCM, ADPCM and GSM
 # are decoded in Rust, AAC by Media Foundation on Windows.
-ironrdp-rdpsnd-native = { version = "0.8", default-features = false, features = ["aac"] }
+ironrdp-rdpsnd-native = { version = "0.8", default-features = false, features = ["aac"], optional = true }
 tokio = { workspace = true }
 tracing = { workspace = true }
 thiserror = { workspace = true }

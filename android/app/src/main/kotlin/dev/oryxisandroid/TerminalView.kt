@@ -514,7 +514,7 @@ class TerminalView(context: Context, private val settings: Settings, private val
     }
 }
 
-private fun namedKey(keyCode: Int): TerminalKey? = when (keyCode) {
+fun namedKey(keyCode: Int): TerminalKey? = when (keyCode) {
     KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DPAD_CENTER -> TerminalKey.Enter
     KeyEvent.KEYCODE_TAB -> TerminalKey.Tab
     KeyEvent.KEYCODE_DEL -> TerminalKey.Backspace

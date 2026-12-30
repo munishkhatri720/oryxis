@@ -329,6 +329,16 @@ fn a_login_fits_the_stack_of_the_callers_thread() {
             let trust = Answer::new(HostKeyDecision::Trust);
             let connect = vault.connect(draft.id.clone().unwrap(), 80, 24, trust, Arc::new(View::default()));
             runtime.block_on(connect).unwrap().disconnect();
+            let id = draft.id.clone().unwrap();
+            let trust = || Answer::new(HostKeyDecision::Trust);
+            runtime.block_on(vault.run_command(id.clone(), "true".into(), trust())).unwrap();
+            eprintln!("ran");
+            let files = runtime.block_on(vault.browse(id.clone(), trust())).unwrap();
+            eprintln!("browsed");
+            let monitor = runtime.block_on(vault.monitor(id.clone(), trust())).unwrap();
+            eprintln!("monitored");
+            runtime.block_on(files.disconnect());
+            runtime.block_on(monitor.disconnect());
         };
         std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(scope, login).unwrap();
     });

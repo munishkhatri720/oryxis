@@ -105,6 +105,7 @@ pub fn host(hostname: &str, port: u16) -> HostDraft {
         protocol: None,
         mosh: None,
         telnet: None,
+        desktop: None,
     }
 }
 

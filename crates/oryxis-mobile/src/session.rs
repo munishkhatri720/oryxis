@@ -9,7 +9,9 @@ use oryxis_vault::{VaultError, VaultStore};
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+use crate::activity::ShellActivity;
 use crate::dial::{DialPlan, Startup, Way};
+use crate::monitor::{Reader, Vitals};
 use crate::shell::{open_telnet, Output, Shell};
 use crate::terminal::{clamp_size, KeyModifiers, Palette, Requests, ScreenCursorShape, ScreenFrame, Terminal, TerminalKey};
 use crate::{mosh, prompts, ConnectPrompts, MobileError, TerminalColors};
@@ -80,6 +82,7 @@ pub struct TerminalSession {
     screen: Arc<Screen>,
     /// The host's own colours.
     palette: Option<Palette>,
+    vitals: Reader,
 }
 
 impl TerminalSession {
@@ -168,6 +171,10 @@ impl TerminalSession {
         self.screen.announce();
     }
 
+    pub fn activity(&self) -> ShellActivity {
+        self.screen.terminal().activity()
+    }
+
     pub fn is_alive(&self) -> bool {
         self.shell.is_alive()
     }
@@ -189,6 +196,36 @@ impl TerminalSession {
     pub fn disconnect(&self) {
         self.shell.close();
     }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl TerminalSession {
+    /// How the server is doing, asked beside the shell on its own login.
+    /// `None` for a shell that has none (Mosh and Telnet), and for a server
+    /// that does not tell.
+    pub async fn vitals(&self) -> Option<Vitals> {
+        match &self.shell {
+            Shell::Ssh(session) => self.vitals.ask(session).await,
+            Shell::Mosh(_) | Shell::Telnet(_) => None,
+        }
+    }
+}
+
+/// Does `work` on a thread of the runtime: a login goes deep, and the
+/// threads that Kotlin calls from have half the stack. Ends with its caller.
+///
+/// Given as a closure, because the future of a login is itself so large
+/// that only passing it on overruns such a stack.
+pub(crate) async fn with_room<T, F>(work: impl FnOnce() -> F + Send + 'static) -> Result<T, MobileError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, MobileError>> + Send + 'static,
+{
+    // Dropping the set ends the task.
+    let mut set = tokio::task::JoinSet::new();
+    set.spawn(async move { Box::pin(work()).await });
+    let done = set.join_next().await.and_then(Result::ok);
+    done.ok_or_else(|| MobileError::Connection("The connection ended unexpectedly".into()))?
 }
 
 async fn dial(
@@ -274,24 +311,18 @@ pub(crate) async fn open(
     listener: Arc<dyn SessionListener>,
 ) -> Result<Arc<TerminalSession>, MobileError> {
     let (cols, rows) = clamp_size(cols, rows);
-    let (startup, palette) = match &mut way {
-        Way::Ssh(plan) => (plan.startup.take(), plan.palette.take()),
-        Way::Telnet(_, palette) => (None, palette.take()),
+    let (startup, palette, disks) = match &mut way {
+        Way::Ssh(plan) => (plan.startup.take(), plan.palette.take(), plan.conn.monitor_disks.clone()),
+        Way::Telnet(_, palette) => (None, palette.take(), None),
     };
-    // On a thread of the runtime: a login goes deep, and the threads that
-    // Kotlin calls from have half the stack. In a set, because dropping that
-    // ends the task when the caller gives up.
-    let mut opening = tokio::task::JoinSet::new();
     let told = Arc::clone(&listener);
-    opening.spawn(async move {
+    let (shell, mut output) = with_room(move || async move {
         match way {
             Way::Ssh(plan) => open_ssh(*plan, vault, cols, rows, prompts, &told).await,
             Way::Telnet(config, _) => open_telnet(*config, cols, rows).await,
         }
-    });
-    let opened = opening.join_next().await.and_then(Result::ok);
-    let (shell, mut output) =
-        opened.ok_or_else(|| MobileError::Connection("The connection ended unexpectedly".into()))??;
+    })
+    .await?;
     let mut terminal = Terminal::new(cols, rows);
     if let Some(own) = &palette {
         terminal.set_look(own.clone(), ScreenCursorShape::Block);
@@ -327,19 +358,19 @@ pub(crate) async fn open(
         }
         shown.listener.closed();
     });
-    Ok(Arc::new(TerminalSession { shell, screen, palette }))
+    Ok(Arc::new(TerminalSession { shell, screen, palette, vitals: Reader::new(disks) }))
 }
 
 pub(crate) async fn run(
     plan: DialPlan,
     vault: Arc<Mutex<VaultStore>>,
-    command: &str,
+    command: String,
     prompts: Arc<dyn ConnectPrompts>,
 ) -> Result<CommandResult, MobileError> {
     // Nobody reads the shell (the command has a channel of its own), but
     // its receiver is kept: the session takes a dropped one for its end.
     let (session, _output) = dial(plan, vault, 80, 24, prompts).await?;
-    let result = session.exec_capture(command, None, COMMAND_TIMEOUT).await;
+    let result = session.exec_capture(&command, None, COMMAND_TIMEOUT).await;
     session.close();
     let result = result.ok_or_else(|| MobileError::Connection("The command did not finish".into()))?;
     Ok(CommandResult { exit_code: result.exit_code, stdout: result.stdout, stderr: result.stderr })

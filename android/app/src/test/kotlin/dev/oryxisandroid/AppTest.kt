@@ -86,6 +86,7 @@ import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.RemoteFile
 import uniffi.oryxis_mobile.ScreenCursorShape
+import uniffi.oryxis_mobile.ShellActivity
 import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.TerminalKey
 
@@ -891,7 +892,6 @@ class AppTest {
 
         waitFor("the host's name") { title() == "Test box" }
         assertTrue(asks() && now().hasPromotableCharacteristics())
-        assertTrue(now().extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
 
         app.runOnUiThread { model.settings.setLiveMode(LiveMode.Counts) }
         waitFor("no name") { "Test box" !in now().extras.toString() && title().endsWith("open") }
@@ -907,6 +907,7 @@ class AppTest {
         ended.text("exit\n")
         waitFor("the end") { title() == "Disconnected from Test box" }
         assertTrue(asks() && now().hasPromotableCharacteristics())
+        assertEquals("Disconnected", now().shortCriticalText)
         val tapped = shadowOf(now().contentIntent).savedIntent
         app.runOnUiThread { model.enteredForeground() }
         waitFor("the connection that is left") { title() == "Test box" }
@@ -914,8 +915,40 @@ class AppTest {
         waitFor("the new shell") {
             model.ui.value.tabs.single().let { it !== ended && it.status.value == Tab.Status.Open }
         }
+        // Away from the app, it tells how the server is and what runs there.
+        fun text() = now().extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+        fun actions() = now().actions.map { it.title.toString() }
+        fun act(name: String) = shadowOf(now().actions.single { it.title == name }.actionIntent).savedIntent
+        val shell = model.ui.value.tabs.single()
+        waitFor("the prompt") { shell.session.value?.activity() is ShellActivity.Idle }
+        app.runOnUiThread { model.leftForeground() }
+        waitFor("the numbers") { now().shortCriticalText.orEmpty().startsWith("CPU") }
+        assertTrue(text(), Regex("CPU \\d+% · Memory \\d+% · Disk \\d+%").matches(text()))
+        assertEquals("Test box", title())
+        assertEquals(listOf("Files", "Disconnect"), actions())
+        assertTrue(now().hasPromotableCharacteristics())
+
+        shell.text("printf '\\n[ 45%%] Building'; sleep 60\n")
+        waitFor("what runs") { title() == "Running on Test box" && now().shortCriticalText == "45%" }
+        assertEquals(45, now().extras.getInt(Notification.EXTRA_PROGRESS, 45))
+        assertTrue(now().extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER) && now().hasPromotableCharacteristics())
+        // The button that ends it is a Ctrl+C.
+        service.withIntent(act("Stop (Ctrl+C)")).startCommand(0, 2)
+        waitFor("its end") { title() == "Finished on Test box" }
+        assertEquals("Done", now().shortCriticalText)
+
+        shell.text("printf 'Continue? [Y/n] '; read x\n")
+        waitFor("the question") { title() == "Test box needs your answer" }
+        assertEquals("Input?", now().shortCriticalText)
+        shell.text("y\n")
+        waitFor("the answer's effect") { title() != "Test box needs your answer" }
+        // No names, no numbers.
+        app.runOnUiThread { model.settings.setLiveMode(LiveMode.Counts) }
+        waitFor("no name while away") { "Test box" !in now().extras.toString() }
+        app.runOnUiThread { model.settings.setLiveMode(LiveMode.Full) }
+
         // One that the person closes is not told of.
-        app.runOnUiThread { model.leftForeground(); model.ui.value.tabs.single().disconnect() }
+        app.runOnUiThread { shell.disconnect() }
         waitFor("its end") { model.ui.value.tabs.single().status.value is Tab.Status.Ended }
         assertEquals("Test box", title())
         app.runOnUiThread { model.enteredForeground() }
@@ -928,6 +961,16 @@ class AppTest {
         val half = Transfer.Status.Running(100, 200)
         assertEquals(50, copying(listOf(big to half))!!.percent)
         assertNull(copying(listOf(big to half, folder to Transfer.Status.Waiting))!!.percent)
+
+        val begun = mutableSetOf<Transfer>()
+        assertNull(copyEnd(listOf(folder to Transfer.Status.Done, big to half), begun))
+        assertEquals(CopyEnd(1, 0, "film.mkv"), copyEnd(listOf(folder to Transfer.Status.Done, big to Transfer.Status.Done), begun))
+        assertNull(copyEnd(listOf(folder to Transfer.Status.Done), begun))
+        val pace = Pace()
+        pace.see(Copying(1, true, "film.mkv", 0, 200), 1000)
+        pace.see(Copying(1, true, "film.mkv", 100, 200), 3000)
+        assertEquals(50L, pace.speed)
+        assertEquals(2L, pace.secondsLeft(Copying(1, true, "film.mkv", 100, 200)))
 
         // Whoever picks up the locked phone reads no names.
         val keyguard = app.activity.getSystemService(KeyguardManager::class.java)

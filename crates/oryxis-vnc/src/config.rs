@@ -52,7 +52,7 @@ pub struct VncConfig {
     /// switch, a power request is still sent when asked).
     pub view_only: bool,
     /// Play the machine's sound here when the server streams it (QEMU's
-    /// audio).
+    /// audio). Only in a build with the `audio` feature.
     pub audio: bool,
     /// Keep the sound's samples here instead of playing them (tests).
     /// `None` in the app.

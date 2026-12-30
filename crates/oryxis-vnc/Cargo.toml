@@ -3,6 +3,12 @@ name = "oryxis-vnc"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["audio"]
+# Plays the machine's sound through the system's audio (cpal). Off for the
+# phone, whose build has neither.
+audio = ["dep:ironrdp-rdpsnd-native"]
+
 [dependencies]
 oryxis-desktop = { path = "../oryxis-desktop" }
 tokio = { workspace = true }
@@ -31,7 +37,7 @@ ironrdp-rdpsnd = "0.11"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 stringprep = "0.1"
 base64 = { workspace = true }
-ironrdp-rdpsnd-native = { version = "0.8", default-features = false }
+ironrdp-rdpsnd-native = { version = "0.8", default-features = false, optional = true }
 # VeNCrypt's X509 subtypes: TLS on the workspace's provider (aws-lc-rs),
 # the platform's roots first, then the caller's certificate decision.
 rustls = { workspace = true }

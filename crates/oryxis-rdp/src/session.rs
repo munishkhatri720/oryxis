@@ -98,7 +98,7 @@ pub(crate) fn drop_stale_input(input: &mut tokio::sync::mpsc::UnboundedReceiver<
 /// coalescing flag: the session sends [`RdpEvent::Changed`] only when it
 /// flips the flag from false to true, and the owner clears it when it
 /// reads the surface. `scale_percent` is the scale the connection was
-/// opened at.
+/// opened at, `us_layout` whether it asked for the US keyboard layout.
 ///
 /// The future is not `Send` (IronRDP's framed reads are not provably so),
 /// so it runs on a current-thread runtime; [`crate::start`] gives it a
@@ -112,6 +112,7 @@ pub(crate) async fn run(
     input: &mut tokio::sync::mpsc::UnboundedReceiver<crate::RdpInput>,
     stop: &mut tokio::sync::oneshot::Receiver<()>,
     scale_percent: u32,
+    us_layout: bool,
     carry: &mut Carry,
 ) -> Result<Ended, RdpError> {
     let Connected { result, mut framed, clipboard, folder_problem, drive } = connected;
@@ -140,7 +141,13 @@ pub(crate) async fn run(
     let mut image = DecodedImage::new(PixelFormat::RgbA32, width, height);
     if let Ok(mut s) = surface.lock() {
         s.resize(width, height);
+        // Through Display Control, or by a reconnect.
+        s.set_resizable(true);
     }
+    // A server that takes no characters is typed to on the keys of the
+    // layout it was asked for, where that is the one known here.
+    let characters_as_keys = us_layout
+        && !result.input_flags.contains(ironrdp_pdu::rdp::capability_sets::InputFlags::UNICODE);
     let mut refresh_rect_support = result.refresh_rect_support;
     let mut suppress_output_support = result.suppress_output_support;
     let activation_factory = result.activation_factory;
@@ -256,6 +263,9 @@ pub(crate) async fn run(
                     }
                     _ => true,
                 });
+                if characters_as_keys {
+                    batch = crate::input::characters_as_keys(batch);
+                }
                 let events = crate::input::input_events(&mut keyboard_and_mouse, batch, image.width(), image.height());
                 stage
                     .process_fastpath_input(&mut image, &events)

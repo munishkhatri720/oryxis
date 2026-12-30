@@ -168,7 +168,7 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
 
 /** What the connection has to say, in the place of the keys. */
 @Composable
-private fun Panel(content: @Composable ColumnScope.() -> Unit) = Surface(
+fun Panel(content: @Composable ColumnScope.() -> Unit) = Surface(
     Modifier.fillMaxWidth().padding(Space.small), MaterialTheme.shapes.large, MaterialTheme.colorScheme.surfaceContainer,
 ) { Column(Modifier.padding(horizontal = Space.page, vertical = Space.gap), Arrangement.spacedBy(Space.small), content = content) }
 
@@ -277,7 +277,7 @@ private fun KeyRow(tab: Tab, view: TerminalView, model: AppModel) {
 
 /** One key. It acts when released, or again and again while held. */
 @Composable
-private fun Cap(
+fun Cap(
     label: String,
     /** For a key that stays down until the next one; `null` for the others. */
     on: Boolean? = null,

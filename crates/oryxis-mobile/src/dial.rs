@@ -270,3 +270,24 @@ fn hops(
     }
     Ok(Some(resolver))
 }
+
+/// A remote desktop's host as it is dialled, the username of its own (not
+/// one its group gives it), and its password.
+pub(crate) fn remote_desktop(
+    vault: &VaultStore,
+    id: Uuid,
+) -> Result<(Connection, Option<String>, Option<String>), MobileError> {
+    let mut conn = vault
+        .list_connections()?
+        .into_iter()
+        .find(|c| c.id == id && c.protocol == ConnectionProtocol::RemoteDesktop)
+        .ok_or_else(|| MobileError::NotFound("host".into()))?;
+    let own = conn.username.clone();
+    let rows = Rows { groups: vault.list_groups()?, identities: vault.list_identities()?, keys: Vec::new() };
+    vault.apply_effective(&mut conn, &rows.groups, &rows.identities);
+    let password = match conn.identity_id {
+        Some(id) => vault.get_identity_password(&id)?,
+        None => vault.get_connection_password(&conn.id)?,
+    };
+    Ok((conn, own, password))
+}

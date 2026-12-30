@@ -1,5 +1,6 @@
 package dev.oryxisandroid
 
+import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,6 +40,12 @@ class Tab(val host: Host, private val onRecognized: () -> Unit, private val onCo
     val held = MutableStateFlow(noModifiers)
     val selecting = MutableStateFlow(false)
 
+    /** When the last line was sent, by the clock that runs on in sleep:
+     *  that is when what runs now began. */
+    @Volatile
+    var sentAt = 0L
+        private set
+
     lateinit var dial: Job
 
     fun opened(session: TerminalSession) {
@@ -74,11 +81,27 @@ class Tab(val host: Host, private val onRecognized: () -> Unit, private val onCo
         state.value = Status.Ended(null)
     }
 
-    fun key(key: TerminalKey, modifiers: KeyModifiers = noModifiers) = send { key(key, it + modifiers) }
+    fun key(key: TerminalKey, modifiers: KeyModifiers = noModifiers) {
+        if (key == TerminalKey.Enter) sentLine()
+        send { key(key, it + modifiers) }
+    }
 
-    fun text(text: String, modifiers: KeyModifiers = noModifiers) = send { text(text, it + modifiers) }
+    fun text(text: String, modifiers: KeyModifiers = noModifiers) {
+        if ('\n' in text || '\r' in text) sentLine()
+        send { text(text, it + modifiers) }
+    }
 
-    fun paste(text: String) = send { paste(text) }
+    fun paste(text: String) {
+        if ('\n' in text) sentLine()
+        send { paste(text) }
+    }
+
+    /** Ctrl+C. */
+    fun interrupt() = text("c", KeyModifiers(ctrl = true, alt = false, shift = false))
+
+    private fun sentLine() {
+        sentAt = SystemClock.elapsedRealtime()
+    }
 
     private inline fun send(act: TerminalSession.(KeyModifiers) -> Unit) {
         val modifiers = held.value

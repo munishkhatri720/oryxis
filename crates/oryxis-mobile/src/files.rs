@@ -243,7 +243,8 @@ impl MobileVault {
         prompts: Arc<dyn ConnectPrompts>,
     ) -> Result<Arc<FileBrowser>, MobileError> {
         let plan = dial::plan(&*self.unlocked()?, parse_id(&host_id)?)?;
-        open(plan, self.shared_store(), prompts).await
+        let vault = self.shared_store();
+        crate::session::with_room(move || open(plan, vault, prompts)).await
     }
 }
 

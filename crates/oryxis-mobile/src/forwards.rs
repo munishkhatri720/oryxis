@@ -173,10 +173,14 @@ impl MobileVault {
             return Err(MobileError::Invalid("On a phone, an app can only listen on ports from 1024 up".into()));
         }
         let engine = prompts::attach(plan.engine.clone(), self.shared_store(), prompts, &plan.conn.label);
-        let connection = engine
-            .connect_forward_conn(&plan.conn, plan.password(), plan.key(), plan.resolver.as_ref())
-            .await?;
-        let forward = connection.attach(&rule).await?;
+        let (connection, forward) = crate::session::with_room(move || async move {
+            let connection = engine
+                .connect_forward_conn(&plan.conn, plan.password(), plan.key(), plan.resolver.as_ref())
+                .await?;
+            let forward = connection.attach(&rule).await?;
+            Ok((connection, forward))
+        })
+        .await?;
         tokio::spawn(watch(connection, forward.subscribe_cancel(), listener));
         Ok(Arc::new(RunningForward { forward }))
     }

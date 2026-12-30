@@ -92,9 +92,10 @@ private data class Shown(val ui: UiState, val tab: Place, val over: Place?) {
 fun App(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
     val inShell = ui.phase == Phase.Open && ui.page == null && ui.current != null
-    // A shell has a background of its own.
+    // A shell has a background of its own, and a remote desktop is dark.
     val ground = ui.current?.ground?.collectAsStateWithLifecycle()?.value?.takeIf { inShell }
-    SystemBars(dark = (ground?.let { Color(it) } ?: MaterialTheme.colorScheme.background).luminance() < 0.5f)
+    val inDesktop = ui.phase == Phase.Open && ui.page is Page.Desktop
+    SystemBars(inDesktop || (ground?.let { Color(it) } ?: MaterialTheme.colorScheme.background).luminance() < 0.5f)
     Surface(Modifier.fillMaxSize()) {
         // Never faded: what a vault held is gone from the screen at once.
         when (ui.phase) {
@@ -142,6 +143,7 @@ private fun OpenVault(ui: UiState, model: AppModel) {
     when (val question = ui.question) {
         is Question.HostKey -> HostKeyDialog(question)
         is Question.Login -> LoginDialog(question)
+        is Question.Unencrypted -> UnencryptedDialog(question)
         null -> if (ui.link != null) LinkDialog(model)
     }
 }
@@ -154,6 +156,8 @@ private fun PageScreen(page: Page, ui: UiState, model: AppModel) {
         is Page.EditIdentity -> EditIdentity(page.identity, ui, model, back)
         is Page.EditSnippet -> EditSnippet(page.snippet, ui, model, back)
         is Page.EditForward -> EditForward(page.rule, ui, model, back)
+        is Page.EditDesktop -> EditDesktop(page.host, ui, model, back, page.copyOf)
+        is Page.Desktop -> DesktopScreen(page.desktop, model)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
         is Page.Monitor -> MonitorScreen(page.monitor, ui, back)
         is Page.RunSnippet -> RunSnippet(page.snippet, ui, model, back)
@@ -189,7 +193,7 @@ private fun Tabs(
 ) {
     BackHandler(tab != Place.Hosts) { onTab(Place.Hosts) }
     val low = isLow()
-    val open = ui.tabs.size + ui.browsers.size
+    val open = ui.tabs.size + ui.browsers.size + ui.desktops.size
     val icon = @Composable { place: Place ->
         BadgedBox({
             if (place == Place.Sessions && open > 0) {

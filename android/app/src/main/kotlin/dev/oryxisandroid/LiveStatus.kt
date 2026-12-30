@@ -28,7 +28,40 @@ data class LiveStatus(
     val hosts: List<String> = emptyList(),
     val copying: Copying? = null,
     val lost: Lost? = null,
+    val copied: CopyEnd? = null,
+    val doing: Doing? = null,
 )
+
+/** What came of the copies, once none is left. [name]: of a single one. */
+data class CopyEnd(val count: Int, val failed: Int, val name: String)
+
+/** How fast a copy goes, evened out, and how long it still takes. */
+class Pace {
+    private var last: Copying? = null
+    private var at = 0L
+
+    /** Bytes per second; 0 until there is something to measure. */
+    var speed = 0L
+        private set
+
+    fun secondsLeft(copying: Copying): Long? =
+        if (speed > 0 && copying.total > 0) (copying.total - copying.bytes).coerceAtLeast(0) / speed else null
+
+    fun see(copying: Copying?, now: Long) {
+        val before = last
+        if (copying == null || before == null || copying.total != before.total || copying.bytes < before.bytes) {
+            last = copying
+            at = now
+            speed = 0
+            return
+        }
+        if (now - at < 900) return
+        val latest = (copying.bytes - before.bytes) * 1000 / (now - at)
+        speed = if (speed == 0L) latest else (speed * 2 + latest) / 3
+        last = copying
+        at = now
+    }
+}
 
 /** What [transfers] come to, or `null` when none of them has anything left
  *  to do by itself. */
@@ -54,6 +87,31 @@ fun copying(browsers: Flow<List<Browser>>): Flow<Copying?> = browsers.distinctUn
     .flatMapLatest { all -> together(all.map { it.transfers }) { it.flatten() } }
     .flatMapLatest { all -> together(all.map { transfer -> transfer.status.map { transfer to it } }, ::copying) }
     .distinctUntilChanged()
+
+/** Tells what came of the copies each time the last of them ends. */
+@OptIn(ExperimentalCoroutinesApi::class)
+suspend fun watchCopies(browsers: Flow<List<Browser>>, tell: (CopyEnd) -> Unit) {
+    val began = LinkedHashSet<Transfer>()
+    browsers.distinctUntilChanged()
+        .flatMapLatest { all -> together(all.map { it.transfers }) { it.flatten() } }
+        .flatMapLatest { all -> together(all.map { transfer -> transfer.status.map { transfer to it } }) { it } }
+        .collect { all -> copyEnd(all, began)?.let(tell) }
+}
+
+/** [began] keeps those that had something to do, from one call to the next. */
+fun copyEnd(transfers: List<Pair<Transfer, Transfer.Status>>, began: MutableSet<Transfer>): CopyEnd? {
+    val (ended, left) = transfers.partition { (_, status) -> status == Transfer.Status.Done || status is Transfer.Status.Failed }
+    began += left.map { it.first }
+    if (left.isNotEmpty()) return null
+    // The ones that the person took back are not there any more.
+    val mine = ended.filter { it.first in began }
+    began.clear()
+    if (mine.isEmpty()) return null
+    return CopyEnd(
+        mine.count { it.second == Transfer.Status.Done }, mine.count { it.second is Transfer.Status.Failed },
+        mine.singleOrNull()?.first?.name.orEmpty(),
+    )
+}
 
 /** [combine] says nothing at all about an empty list. */
 private inline fun <reified T, R> together(flows: List<Flow<T>>, crossinline what: (List<T>) -> R): Flow<R> =

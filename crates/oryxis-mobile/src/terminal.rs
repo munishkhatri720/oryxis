@@ -316,6 +316,26 @@ impl Terminal {
         encode_paste(text, self.term.mode().contains(TermMode::BRACKETED_PASTE))
     }
 
+    /// The line above the cursor's, and the cursor's own up to the cursor.
+    /// `None` for a program that fills the whole screen.
+    pub(crate) fn around_cursor(&self) -> Option<(String, String)> {
+        if self.term.mode().contains(TermMode::ALT_SCREEN) {
+            return None;
+        }
+        let grid = self.term.grid();
+        let cursor = grid.cursor.point;
+        let text = |line: alacritty_terminal::index::Line, until: Column| -> String {
+            let row = &grid[line];
+            (0..until.0)
+                .map(|col| &row[Column(col)])
+                .filter(|cell| !cell.flags.contains(Flags::WIDE_CHAR_SPACER))
+                .map(|cell| cell.c)
+                .collect()
+        };
+        let above = if cursor.line.0 > 0 { text(cursor.line - 1, Column(self.term.columns())) } else { String::new() };
+        Some((above, text(cursor.line, cursor.column)))
+    }
+
     fn typed(&mut self) {
         self.term.selection = None;
         self.term.scroll_display(Scroll::Bottom);

@@ -27,6 +27,10 @@ oryxis-sync = { workspace = true }
 oryxis-oauth = { workspace = true }
 oryxis-mosh = { workspace = true }
 oryxis-telnet = { workspace = true }
+# Neither plays sound here (their `audio` feature).
+oryxis-desktop = { path = "../oryxis-desktop" }
+oryxis-rdp = { path = "../oryxis-rdp", default-features = false }
+oryxis-vnc = { path = "../oryxis-vnc", default-features = false }
 uniffi = { version = "0.33", features = ["tokio"] }
 async-trait = "0.1"
 alacritty_terminal = { workspace = true }

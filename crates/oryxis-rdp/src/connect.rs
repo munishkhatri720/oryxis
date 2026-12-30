@@ -94,6 +94,7 @@ where
     // through cpal (decoded in Rust; AAC by Media Foundation on Windows).
     // A device that cannot be opened is logged per attempt and the
     // session goes on silent.
+    #[cfg(feature = "audio")]
     if config.audio == crate::RemoteAudio::Here {
         connector = connector.with_static_channel(ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(
             ironrdp_rdpsnd_native::cpal::RdpsndBackend::new(),

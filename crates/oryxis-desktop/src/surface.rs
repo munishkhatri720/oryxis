@@ -46,6 +46,7 @@ pub struct Surface {
     generation: u64,
     pointer: PointerShape,
     pointer_position: Option<(u16, u16)>,
+    resizable: bool,
 }
 
 impl Surface {
@@ -59,6 +60,7 @@ impl Surface {
             generation: 0,
             pointer: PointerShape::Default,
             pointer_position: None,
+            resizable: false,
         };
         surface.resize(width, height);
         surface
@@ -254,6 +256,17 @@ impl Surface {
 
     pub fn set_pointer(&mut self, shape: PointerShape) {
         self.pointer = shape;
+        self.generation += 1;
+    }
+
+    /// Whether the server gives the desktop another size when it is asked
+    /// ([`crate::DesktopInput::Resize`]).
+    pub fn resizable(&self) -> bool {
+        self.resizable
+    }
+
+    pub fn set_resizable(&mut self, resizable: bool) {
+        self.resizable = resizable;
         self.generation += 1;
     }
 

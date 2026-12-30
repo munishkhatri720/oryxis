@@ -6,6 +6,7 @@ use oryxis_core::os_brand;
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
+use crate::desktop::{self, RemoteDesktop};
 use crate::prompts::secret;
 use crate::protocol::{self, HostProtocol, MoshSettings, TelnetSettings};
 use crate::session::{self, CommandResult, SessionListener, TerminalSession};
@@ -42,7 +43,7 @@ pub struct Host {
     pub jump_hosts: Vec<String>,
     /// Its system, or the icon picked for it on a desktop.
     pub brand: Option<HostBrand>,
-    /// Whether this device can open it: not a serial line or a desktop.
+    /// Whether this device can open a shell on it.
     pub supported: bool,
     pub options: HostOptions,
     /// When a shell was last opened on it, in Unix seconds.
@@ -51,6 +52,9 @@ pub struct Host {
     pub protocol: HostProtocol,
     pub mosh: MoshSettings,
     pub telnet: TelnetSettings,
+    /// Set for a remote desktop.
+    #[uniffi(default = None)]
+    pub desktop: Option<RemoteDesktop>,
 }
 
 /// What a host is drawn with.
@@ -108,6 +112,10 @@ pub struct HostDraft {
     pub mosh: Option<MoshSettings>,
     #[uniffi(default = None)]
     pub telnet: Option<TelnetSettings>,
+    /// Makes the host this remote desktop. `None` leaves the kind of an
+    /// existing host as it is.
+    #[uniffi(default = None)]
+    pub desktop: Option<RemoteDesktop>,
 }
 
 /// One vault file. Safe to call from any thread; the calls that touch the
@@ -196,6 +204,7 @@ impl MobileVault {
                 options: options::read(&store, &c)?,
                 brand: brand_of(&c),
                 last_used: c.last_used.map(|t| t.timestamp()),
+                desktop: desktop::remote_desktop_of(&c),
                 id: c.id.to_string(),
                 has_password: with_password.contains(&c.id),
                 supported: protocol::protocol_of(&c) != HostProtocol::Other,
@@ -270,6 +279,9 @@ impl MobileVault {
         let chosen = draft.protocol.unwrap_or_else(|| protocol::protocol_of(&conn));
         protocol::apply(&mut conn, chosen, draft.mosh, draft.telnet);
         conn.group_id = group_id(&store, draft.group.as_deref())?;
+        if let Some(desktop) = &draft.desktop {
+            desktop::apply(desktop, &mut conn)?;
+        }
         // Or a refresh from the cloud it came from would undo the edit.
         conn.mark_customized_since(&before);
         // The sync keeps the newest edit by this stamp, and the store
@@ -317,7 +329,8 @@ impl MobileVault {
         prompts: Arc<dyn ConnectPrompts>,
     ) -> Result<CommandResult, MobileError> {
         let plan = dial::plan(&*self.unlocked()?, parse_id(&host_id)?)?;
-        session::run(plan, self.shared_store(), &command, prompts).await
+        let vault = self.shared_store();
+        session::with_room(move || session::run(plan, vault, command, prompts)).await
     }
 }
 

@@ -10,6 +10,9 @@ on:
     paths:
       - "android/**"
       - "crates/oryxis-mobile/**"
+      - "crates/oryxis-desktop/**"
+      - "crates/oryxis-vnc/**"
+      - "crates/oryxis-rdp/**"
       - "crates/oryxis-core/**"
       - "crates/oryxis-oauth/**"
       - "crates/oryxis-relay/**"
