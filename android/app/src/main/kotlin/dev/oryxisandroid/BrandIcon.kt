@@ -45,19 +45,27 @@ fun spellOutArcs(path: String): String = arcs.replace(path) { found ->
     values.chunked(7).joinToString("") { found.groupValues[1] + it.joinToString(" ") + " " }
 }
 
+class BrandShape(val width: Float, val height: Float, val paths: List<String>)
+
 /** One of the desktop's icons, `null` when there is none of that name. */
-fun brandIcon(context: Context, name: String): ImageVector? = icons.getOrPut(name) {
+fun brandShape(context: Context, name: String): BrandShape? {
     val svg = try {
         context.assets.open("brand/$name.svg").use { it.readBytes().decodeToString() }
     } catch (_: IOException) {
-        return@getOrPut null
+        return null
     }
-    val (width, height) = box.find(svg)?.destructured?.let { (w, h) -> w.toFloat() to h.toFloat() } ?: return@getOrPut null
+    val (width, height) = box.find(svg)?.destructured ?: return null
+    return BrandShape(width.toFloat(), height.toFloat(), outline.findAll(svg).map { spellOutArcs(it.groupValues[1]) }.toList())
+}
+
+fun brandIcon(context: Context, name: String): ImageVector? = icons.getOrPut(name) {
+    val shape = brandShape(context, name) ?: return@getOrPut null
+    val (width, height) = shape.width to shape.height
     val scale = 24f / maxOf(width, height)
     ImageVector.Builder(name, (width * scale).dp, (height * scale).dp, width, height)
         .apply {
-            for (path in outline.findAll(svg)) {
-                addPath(PathParser().parsePathString(spellOutArcs(path.groupValues[1])).toNodes(), fill = SolidColor(Color.White))
+            for (path in shape.paths) {
+                addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.White))
             }
         }
         .build()

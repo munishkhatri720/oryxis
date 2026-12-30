@@ -41,7 +41,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -105,13 +104,15 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
 
     BackHandler { model.show(null as Tab?) }
     AskForNotifications(model.settings)
-    LaunchedEffect(tab, session) {
+    val streamer = LocalStreamer.current
+    LaunchedEffect(tab, session, streamer) {
         view.tab = tab
+        view.streamer = streamer
         val shell = session ?: return@LaunchedEffect
         view.fit()
         if (tab.status.value == Tab.Status.Open) view.showKeyboard()
         while (true) {
-            val screen = withContext(Dispatchers.Default) { Screen(shell.frame()) }
+            val screen = withContext(Dispatchers.Default) { Screen(shell.frame(), streamer) }
             view.show(screen)
             tab.ground.value = screen.frame.background.toInt()
             tab.changed.receive()
@@ -208,6 +209,7 @@ private fun Bar(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit) 
                     .takeIf { tab.host.protocol.overSsh },
                 MenuEntry(R.string.terminal_look, R.drawable.ic_appearance) { model.show(Page.TerminalLook) },
                 MenuEntry(R.string.new_shell, R.drawable.ic_add) { model.connect(tab.host) },
+                streamerEntry(model),
                 MenuEntry(R.string.close, R.drawable.ic_close) { model.close(tab) },
             ),
         )

@@ -40,9 +40,8 @@ class MainActivity : ComponentActivity() {
     private fun follow(intent: Intent) {
         // The list of recent apps sends the last one again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        if (intent.action == SHELL || intent.action == FILES) {
-            intent.getStringExtra(HOST)?.let { model.goTo(it, files = intent.action == FILES) }
-        }
+        val what = intent.action
+        if (what == SHELL || what == FILES || what == MONITOR) intent.getStringExtra(HOST)?.let { model.goTo(it, what) }
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
@@ -59,6 +58,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val SHELL = "shell"
         const val FILES = "files"
+        const val MONITOR = "monitor"
         const val HOST = "host"
     }
 }

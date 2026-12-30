@@ -16,6 +16,13 @@ class Sshd(private val dir: File, authorizedKey: String) : AutoCloseable {
         return File("/proc/$pid/task/$pid/children").readText().split(' ').count { it.isNotBlank() }
     }
 
+    /** Breaks off every connection, as a lost network does. */
+    fun cut() {
+        val pid = dir.resolve("pid").readText().trim()
+        File("/proc/$pid/task/$pid/children").readText().split(' ').filter { it.isNotBlank() }
+            .forEach { ProcessBuilder("kill", "-9", it).start().waitFor() }
+    }
+
     init {
         val hostKey = dir.resolve("host_key")
         check(ProcessBuilder("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", hostKey.path).start().waitFor() == 0)

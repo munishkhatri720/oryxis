@@ -419,12 +419,18 @@
         <item quantity="other">%1$d on their way</item>
     </plurals>
 
+    <string name="streamer">Streamer mode</string>
+    <string name="streamer_on">IP addresses and the addresses of your hosts are covered everywhere in the app, also in the terminal. A remote desktop shows a picture, which is not covered.</string>
+    <string name="streamer_off">For demos: covers IP addresses and the addresses of your hosts</string>
+    <string name="streamer_start">Start streamer mode</string>
+    <string name="streamer_end">End streamer mode</string>
+
     <!-- What stands around the camera. -->
     <string name="live_status">Live status</string>
     <string name="live_full">Full</string>
     <string name="live_counts">No names</string>
     <string name="live_off">Off</string>
-    <string name="live_full_help">What a command is doing, how busy the server is and how far a copy is show around the camera or in the status bar, on phones that have a place for them. The server is asked for its numbers every 15 seconds while the screen is on. Names are left out while the phone or the vault is locked.</string>
+    <string name="live_full_help">What a command is doing, how busy the server is and how far a copy is show around the camera or in the status bar, on phones that have a place for them. The server is asked for its numbers every 15 seconds, or 5 while you monitor it, as long as the screen is on. Names are left out while the phone or the vault is locked.</string>
     <string name="live_counts_help">The same without the names of hosts and files, and without the server\'s numbers.</string>
     <string name="live_off_help">Only as an ordinary notification, without names of hosts and files.</string>
     <string name="live_allow">Allow it in Android\'s settings</string>
@@ -454,6 +460,24 @@
     <string name="live_cpu">CPU %1$d%%</string>
     <string name="live_memory">Memory %1$d%%</string>
     <string name="live_disk">Disk %1$d%%</string>
+    <string name="live_shell">Shell</string>
+    <string name="live_watching">Monitoring</string>
+    <string name="live_watching_on">Monitoring %1$s</string>
+    <string name="live_memory_short">RAM %1$d%%</string>
+    <string name="live_network">↓ %1$s/s ↑ %2$s/s</string>
+    <string name="live_load">Load %1$.2f</string>
+    <string name="live_up">Up %1$s</string>
+    <string name="live_browsing">Browsing files</string>
+    <string name="live_browsing_on">Files on %1$s</string>
+    <string name="live_empty">Empty</string>
+    <plurals name="live_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="live_files">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
     <string name="live_counting">Counting the files…</string>
     <string name="live_of">%1$s of %2$s</string>
     <string name="live_speed">%1$s/s</string>

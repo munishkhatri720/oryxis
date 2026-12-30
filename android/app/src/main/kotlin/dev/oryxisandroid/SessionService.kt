@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import uniffi.oryxis_mobile.BackupService
+import uniffi.oryxis_mobile.FileKind
+import uniffi.oryxis_mobile.HostBrand
 
 /** Keeps the process running while a connection is open or a sign-in waits
  *  for the browser, and says so. */
@@ -79,6 +81,7 @@ class SessionService : Service() {
     private class Shown(val live: LiveStatus, val signIn: BackupService?, val mode: LiveMode, val locked: Boolean)
 
     private val pace = Pace()
+    private val icons by lazy { LiveIcons(this) }
 
     /** Whether the phone itself is locked, when anyone may look at it. */
     private fun screenLocked(): Flow<Boolean> = callbackFlow {
@@ -106,11 +109,16 @@ class SessionService : Service() {
         val count = now.live.connections
         val copying = now.live.copying
         val named = now.mode == LiveMode.Full && !now.locked
-        val hosts = if (named) now.live.hosts else emptyList()
+        // A name can be an address. The title and the like go through here.
+        val streamer = model.streamer()
+        fun covered(text: String) = streamer?.hide(text) ?: text
+        val hosts = if (named) now.live.hosts.map(::covered) else emptyList()
         val connections = resources.getQuantityString(R.plurals.sessions_open, count, count)
         val lost = now.live.lost
         val copied = now.live.copied
-        val doing = if (named) now.live.doing else now.live.doing?.nameless()
+        val doing = if (named) now.live.doing?.let { it.called(covered(it.name)) } else now.live.doing?.nameless()?.let {
+            if (it is Doing.Watching && now.mode != LiveMode.Full) it.copy(latest = null) else it
+        }
         // Beside a file or a shell: that there is more.
         val more = if (count > 1) connections else null
         pace.see(copying, SystemClock.elapsedRealtime())
@@ -121,16 +129,19 @@ class SessionService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .setColor(getColor(R.color.notification))
             .setCategory(if (copying != null) Notification.CATEGORY_PROGRESS else Notification.CATEGORY_SERVICE)
+        // The logo of a server tells about it too.
+        fun brand(id: String?) = if (named) model.ui.value.library.hosts.find { it.id == id }?.brand else null
         if (count == 0 && now.signIn != null) {
-            builder.setContentTitle(getString(R.string.waiting_for_browser, nameOf(now.signIn)))
+            builder.wear(R.drawable.ic_cloud, LiveColor.Busy, null)
+                .setContentTitle(getString(R.string.waiting_for_browser, nameOf(now.signIn)))
                 .addAction(action(R.string.cancel, R.drawable.ic_close, DISCONNECT))
         } else if (lost != null) {
             // The whole of it reconnects, not only the button.
-            val again = toApp(MainActivity.SHELL, lost.hostId)
-            val name = if (named) lost.name else ""
-            builder.setContentTitle(named(name, R.string.disconnected, R.string.disconnected_from))
+            val again = toApp(lost.what, lost.hostId)
+            val name = if (named) covered(lost.name) else ""
+            builder.wear(R.drawable.ic_warning, LiveColor.Trouble, brand(lost.hostId))
+                .setContentTitle(named(name, R.string.disconnected, R.string.disconnected_from))
                 .setContentText(getString(R.string.tap_to_reconnect))
                 .setContentIntent(again)
                 .addAction(action(R.string.reconnect, R.drawable.ic_refresh, again))
@@ -138,27 +149,35 @@ class SessionService : Service() {
             beside(builder, getString(R.string.disconnected))
         } else if (copying != null) {
             val icon = if (copying.upload) R.drawable.ic_upload else R.drawable.ic_download
-            builder.setSmallIcon(icon)
-                .setContentTitle(titleOf(copying.count, if (named) copying.name else "", copying.upload))
+            val color = if (copying.upload) LiveColor.Upload else LiveColor.Download
+            builder.wear(icon, color, null)
+                .setContentTitle(titleOf(copying.count, if (named) covered(copying.name) else "", copying.upload))
                 .setContentText(details(copying))
                 .setSubText(hosts.singleOrNull() ?: more)
                 .addAction(action(R.string.cancel, R.drawable.ic_close, CANCEL))
-            progress(builder, copying.percent, icon)
+            progress(builder, copying.percent, icon, color)
             copying.percent?.let { beside(builder, getString(R.string.percent, it)) }
         } else if (copied != null) {
-            builder.setSmallIcon(if (copied.failed == 0) R.drawable.ic_check else R.drawable.ic_warning)
+            val well = copied.failed == 0
+            builder.wear(if (well) R.drawable.ic_check else R.drawable.ic_warning, if (well) LiveColor.Done else LiveColor.Trouble, null)
                 .setContentTitle(
                     if (copied.failed == 0) resources.getQuantityString(R.plurals.live_copied, copied.count, copied.count)
                     else resources.getQuantityString(R.plurals.live_not_copied, copied.failed, copied.failed),
                 )
-                .setContentText(if (named) copied.name else null)
+                .setContentText(if (named) covered(copied.name) else null)
                 .addAction(action(R.string.dismiss, R.drawable.ic_close, FORGET))
             beside(builder, getString(if (copied.failed == 0) R.string.live_done else R.string.live_failed))
         } else if (doing != null) {
-            builder.setContentIntent(toApp(MainActivity.SHELL, doing.hostId)).setSubText(more)
-            show(builder, doing, count)
+            val place = when (doing) {
+                is Doing.Watching -> MainActivity.MONITOR
+                is Doing.Browsing -> MainActivity.FILES
+                else -> MainActivity.SHELL
+            }
+            builder.setContentIntent(toApp(place, doing.hostId)).setSubText(more)
+            show(builder, doing, count, brand(doing.hostId), ::covered)
         } else {
-            builder.setContentTitle(hosts.singleOrNull() ?: connections)
+            builder.wear(R.drawable.ic_terminal, LiveColor.Calm, null)
+                .setContentTitle(hosts.singleOrNull() ?: connections)
                 .setContentText(if (hosts.size > 1) hosts.joinToString() else getString(R.string.live_connected))
                 .addAction(action(if (count > 1) R.string.disconnect_all else R.string.disconnect, R.drawable.ic_close, DISCONNECT))
         }
@@ -174,30 +193,31 @@ class SessionService : Service() {
         return builder.build()
     }
 
-    private fun show(builder: Notification.Builder, doing: Doing, count: Int) {
+    private fun show(builder: Notification.Builder, doing: Doing, count: Int, brand: HostBrand?, covered: (String) -> String) {
         val hostId = doing.hostId
         when (doing) {
             is Doing.Asking -> {
-                builder.setSmallIcon(R.drawable.ic_keyboard)
+                builder.wear(R.drawable.ic_keyboard, LiveColor.Ask, brand)
                     .setContentTitle(named(doing.name, R.string.live_asks, R.string.live_asks_on))
                     .setContentText(getString(R.string.live_asks_help))
                     .addAction(action(R.string.live_answer, R.drawable.ic_keyboard, toApp(MainActivity.SHELL, hostId)))
                 beside(builder, getString(R.string.live_input))
             }
             is Doing.Running -> {
-                builder.setContentTitle(named(doing.name, R.string.live_running, R.string.live_running_on))
+                builder.wear(R.drawable.ic_terminal, LiveColor.Busy, brand)
+                    .setContentTitle(named(doing.name, R.string.live_running, R.string.live_running_on))
                     .setContentText(getString(R.string.live_running_help))
                     // For how long, which also stands beside the camera
                     // when the program does not print how far it is.
                     .setWhen(doing.since).setShowWhen(true).setUsesChronometer(true)
                     .addAction(action(R.string.live_stop, R.drawable.ic_close, STOP, hostId))
                 doing.percent?.let {
-                    progress(builder, it, R.drawable.ic_terminal)
+                    progress(builder, it, R.drawable.ic_terminal, LiveColor.Busy)
                     beside(builder, getString(R.string.percent, it))
                 }
             }
             is Doing.Finished -> {
-                builder.setSmallIcon(R.drawable.ic_check)
+                builder.wear(R.drawable.ic_check, LiveColor.Done, brand)
                     .setContentTitle(named(doing.name, R.string.live_finished, R.string.live_finished_on))
                     .setContentText(getString(R.string.live_took, DateUtils.formatElapsedTime(doing.seconds)))
                     .addAction(action(R.string.live_open, R.drawable.ic_terminal, toApp(MainActivity.SHELL, hostId)))
@@ -205,26 +225,87 @@ class SessionService : Service() {
             }
             is Doing.Waiting -> {
                 val told = doing.numbers
-                val lines = listOfNotNull(
-                    told?.cpu?.let { getString(R.string.live_cpu, it) },
-                    told?.memory?.let { getString(R.string.live_memory, it) },
-                    told?.disk?.let { getString(R.string.live_disk, it) },
-                )
-                builder.setContentTitle(doing.name.ifEmpty { resources.getQuantityString(R.plurals.sessions_open, count, count) })
-                    .setContentText(lines.joinToString(" · ").ifEmpty { getString(R.string.live_connected) })
-                told?.cpu?.let {
-                    builder.setSmallIcon(R.drawable.ic_monitor)
-                    beside(builder, getString(R.string.live_cpu, it))
-                }
+                builder.wear(R.drawable.ic_monitor, colorOf(told), brand)
+                    .setContentTitle(doing.name.ifEmpty { resources.getQuantityString(R.plurals.sessions_open, count, count) })
+                    .setContentText(parts(told).ifEmpty { getString(R.string.live_connected) })
+                told?.cpu?.let { beside(builder, getString(R.string.live_cpu, it)) }
             }
+            is Doing.Watching -> watched(builder, doing, brand)
+            is Doing.Browsing -> browsed(builder, doing, brand, covered)
+        }
+        if (doing is Doing.Watching || doing is Doing.Browsing) {
+            builder.addAction(action(R.string.live_shell, R.drawable.ic_terminal, toApp(MainActivity.SHELL, hostId)))
         }
         // Files go over SSH: there are none beside a Mosh or Telnet shell.
         if (doing !is Doing.Asking && doing.files) {
             builder.addAction(action(R.string.files, R.drawable.ic_folder, toApp(MainActivity.FILES, hostId)))
         }
-        if (doing is Doing.Waiting) {
+        if (doing is Doing.Waiting || doing is Doing.Watching || doing is Doing.Browsing) {
             builder.addAction(action(R.string.disconnect, R.drawable.ic_close, LEAVE, hostId))
         }
+    }
+
+    /** The worst of them gives the colour. */
+    private fun colorOf(told: Numbers?) =
+        LiveColor.ofLoad(listOfNotNull(told?.cpu, told?.memory, told?.disk).maxOrNull() ?: 0)
+
+    private fun parts(told: Numbers?) = listOfNotNull(
+        told?.cpu?.let { getString(R.string.live_cpu, it) },
+        told?.memory?.let { getString(R.string.live_memory, it) },
+        told?.disk?.let { getString(R.string.live_disk, it) },
+    ).joinToString(" · ")
+
+    private fun watched(builder: Notification.Builder, doing: Doing.Watching, brand: HostBrand?) {
+        val told = doing.numbers
+        val size = { bytes: ULong -> Formatter.formatShortFileSize(this, bytes.toLong()) }
+        val short = parts(told).ifEmpty { getString(R.string.measuring) }
+        val more = listOfNotNull(
+            doing.latest?.network?.let { getString(R.string.live_network, size(it.received), size(it.sent)) },
+            doing.latest?.load?.let { getString(R.string.live_load, it.one) },
+            doing.latest?.uptimeSeconds?.let { getString(R.string.live_up, uptime(it.toLong())) },
+        ).joinToString(" · ")
+        builder.wear(R.drawable.ic_monitor, colorOf(told), brand)
+            .setContentTitle(named(doing.name, R.string.live_watching, R.string.live_watching_on))
+            .setContentText(short)
+        if (more.isNotEmpty()) builder.setStyle(Notification.BigTextStyle().bigText("$short\n$more"))
+        // The processor, unless something else is about to run out.
+        when {
+            told == null -> return
+            (told.memory ?: 0) >= FULL -> beside(builder, getString(R.string.live_memory_short, told.memory))
+            (told.disk ?: 0) >= FULL -> beside(builder, getString(R.string.live_disk, told.disk))
+            told.cpu != null -> beside(builder, getString(R.string.live_cpu, told.cpu))
+        }
+    }
+
+    private fun uptime(seconds: Long): String {
+        val hours = seconds / 3600
+        return if (hours >= 24) getString(R.string.days_hours, hours / 24, hours % 24)
+        else getString(R.string.hours_minutes, hours, seconds / 60 % 60)
+    }
+
+    private fun browsed(builder: Notification.Builder, doing: Doing.Browsing, brand: HostBrand?, covered: (String) -> String) {
+        val directory = doing.directory
+        builder.wear(R.drawable.ic_folder_full, LiveColor.Files, brand)
+        if (directory.path.isEmpty()) {
+            builder.setContentTitle(named(doing.name, R.string.live_browsing, R.string.live_browsing_on))
+            return
+        }
+        val (folders, files) = directory.files.partition { it.kind == FileKind.DIRECTORY }
+        val bytes = files.sumOf { it.size.toLong() }
+        val path = covered(directory.path)
+        builder.setContentTitle(path)
+            .setContentText(
+                listOfNotNull(
+                    doing.name.ifEmpty { null },
+                    resources.getQuantityString(R.plurals.live_folders, folders.size, folders.size).takeIf { folders.isNotEmpty() },
+                    resources.getQuantityString(R.plurals.live_files, files.size, files.size).takeIf { files.isNotEmpty() },
+                    Formatter.formatShortFileSize(this, bytes).takeIf { bytes > 0 },
+                    getString(R.string.live_empty).takeIf { directory.files.isEmpty() && !directory.busy },
+                ).joinToString(" · "),
+            )
+        // The folder's own name, as much of it as there is room for.
+        val last = path.trimEnd('/').substringAfterLast('/').ifEmpty { "/" }
+        beside(builder, if (last.length > BESIDE) last.take(BESIDE - 1) + "…" else last)
     }
 
     private fun named(name: String, @StringRes without: Int, @StringRes with: Int): String =
@@ -247,11 +328,16 @@ class SessionService : Service() {
         ).joinToString(" · ")
     }
 
-    private fun progress(builder: Notification.Builder, percent: Int?, @DrawableRes icon: Int) {
+    /** The sign and the colour of what it tells; [brand] of the server. */
+    private fun Notification.Builder.wear(@DrawableRes icon: Int, color: LiveColor, brand: HostBrand?) =
+        setSmallIcon(icon).setColor(color.argb).setLargeIcon(icons.picture(icon, color, brand))
+
+    private fun progress(builder: Notification.Builder, percent: Int?, @DrawableRes icon: Int, color: LiveColor) {
         if (Build.VERSION.SDK_INT >= 36) {
             builder.setStyle(
                 Notification.ProgressStyle().setProgress(percent ?: 0).setProgressIndeterminate(percent == null)
-                    .setProgressTrackerIcon(Icon.createWithResource(this, icon)),
+                    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100).setColor(color.argb)))
+                    .setProgressTrackerIcon(Icon.createWithBitmap(icons.tracker(icon, color))),
             )
         } else {
             builder.setProgress(100, percent ?: 0, percent == null)
@@ -298,6 +384,12 @@ class SessionService : Service() {
         private const val FORGET = "forget"
         private const val STOP = "stop"
         private const val LEAVE = "leave"
+
+        /** In percent: from there on it is worth a warning. */
+        private const val FULL = 90
+
+        /** Characters beside the camera. */
+        private const val BESIDE = 10
 
         /** The system drops what comes faster. */
         private const val UPDATE_MILLIS = 1000L

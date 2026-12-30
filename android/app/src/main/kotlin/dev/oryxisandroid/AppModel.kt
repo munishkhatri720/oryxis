@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +79,9 @@ enum class Phase { Loading, Create, Locked, Open }
 
 /** A form or list opened over the main sections. */
 sealed interface Page {
+    /** A connection, and those stay: it is there again after the unlock. */
+    val outlivesLock get() = this is Desktop || this is Monitor
+
     /** [copyOf]: a new host that starts as another one is. */
     data class EditHost(val host: Host?, val copyOf: Host? = null) : Page
     data class EditIdentity(val identity: Identity?) : Page
@@ -164,7 +168,9 @@ data class UiState(
     /** The port forwards that were turned on, by their rule. */
     val forwards: Map<String, ForwardRun> = emptyMap(),
     val desktops: List<Desktop> = emptyList(),
-)
+) {
+    val monitor get() = (page as? Page.Monitor)?.monitor
+}
 
 /** Lives as long as the process. Called on the main thread. */
 class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
@@ -175,11 +181,15 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     val settings = Settings(app)
     val biometrics = BiometricUnlock(app)
 
+    /** `null` while the addresses of servers may be seen. */
+    fun streamer(): Streamer? =
+        if (settings.streamer.value) Streamer(state.value.library.hosts.map { it.hostname }) else null
+
     /** The connections that are open or opening, by the names of their hosts. */
     @OptIn(ExperimentalCoroutinesApi::class)
     private val open: Flow<List<String>> = state.map { ui ->
         ui.tabs.map { it.host.label to it.status } + ui.browsers.map { it.host.label to it.status } +
-            ui.forwards.values.map { it.name to it.status } + ui.desktops.map { it.host.label to it.status }
+            ui.forwards.values.map { it.name to it.status } + ui.desktops.map { it.host.label to it.status } + listOfNotNull(ui.monitor?.let { it.host.label to it.status })
     }.distinctUntilChanged().flatMapLatest { all ->
         if (all.isEmpty()) {
             flowOf(emptyList())
@@ -197,8 +207,23 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private val doing = MutableStateFlow<Doing?>(null)
     private var away: Job? = null
 
-    private fun canSeeNumbers() = settings.liveMode.value == LiveMode.Full && state.value.phase == Phase.Open &&
-        app.getSystemService(PowerManager::class.java).isInteractive
+    private fun canSeeMonitor() =
+        settings.liveMode.value == LiveMode.Full && app.getSystemService(PowerManager::class.java).isInteractive
+
+    private fun canSeeNumbers() = canSeeMonitor() && state.value.phase == Phase.Open
+
+    /** What the person looks at, besides a shell. */
+    private fun onScreen(): Doing? {
+        val ui = state.value
+        ui.monitor?.takeIf { it.status.value !is Tab.Status.Ended }?.let {
+            return Doing.Watching(it.host.id, it.host.label, it.host.protocol.overSsh, it.samples.value.lastOrNull())
+        }
+        // The files that are open behind other things, when there is nothing else.
+        val browser = (ui.page as? Page.Files)?.browser ?: ui.browsers.lastOrNull()
+            .takeIf { ui.tabs.all { it.status.value is Tab.Status.Ended } }
+        return browser?.takeIf { it.status.value == Tab.Status.Open }
+            ?.let { Doing.Browsing(it.host.id, it.host.label, it.directory.value) }
+    }
 
     /** Ctrl+C for what runs on [hostId]. */
     fun interrupt(hostId: String) {
@@ -210,6 +235,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     fun disconnectHost(hostId: String) {
         state.value.tabs.filter { it.host.id == hostId }.forEach { it.disconnect() }
         state.value.browsers.filter { it.host.id == hostId }.forEach { it.close() }
+        if (state.value.monitor?.host?.id == hostId) state.update { it.copy(page = null) }
     }
 
     /** What the notification of the open connections tells. */
@@ -286,8 +312,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.update {
             it.copy(
                 phase = Phase.Locked, library = Library(), copies = null, account = null, offer = null,
-                // A remote desktop is there again after the unlock.
-                page = it.page as? Page.Desktop, error = null,
+                page = it.page?.takeIf(Page::outlivesLock), error = null,
             )
         }
     }
@@ -309,7 +334,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         away = scope.launch {
             // The one that was on the screen before the others.
             val shells = { state.value.run { listOfNotNull(current) + (tabs.reversed() - setOfNotNull(current)) } }
-            Away(shells, ::canSeeNumbers).watch { doing.value = it }
+            Away(shells, ::onScreen, ::canSeeNumbers).watch { doing.value = it }
         }
     }
 
@@ -340,21 +365,28 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         copied.value = null
     }
 
-    /** The host to go to, once the app is there and unlocked; `true` for its
-     *  files, else to its shell, connected again if that ended. */
-    private var wanted: Pair<String, Boolean>? = null
+    /** The host to go to, once the app is there and unlocked, and what of
+     *  it: an action of [MainActivity]. Connected again if it ended. */
+    private var wanted: Pair<String, String>? = null
 
-    fun goTo(hostId: String, files: Boolean) {
-        wanted = hostId to files
+    fun goTo(hostId: String, what: String) {
+        wanted = hostId to what
         goWhereWanted()
     }
 
     private fun goWhereWanted() {
-        val (id, files) = wanted ?: return
+        val (id, what) = wanted ?: return
         if (leftAt != null || state.value.phase != Phase.Open) return
         wanted = null
-        if (files) {
-            state.value.library.hosts.find { it.id == id }?.let(::browse)
+        val host = state.value.library.hosts.find { it.id == id }
+        if (what == MainActivity.FILES) {
+            host?.let(::browse)
+            return
+        }
+        if (what == MainActivity.MONITOR) {
+            val monitor = state.value.monitor
+            if (monitor?.host?.id != id) host?.let(::monitor)
+            else if (monitor.status.value is Tab.Status.Ended) monitor.reconnect()
             return
         }
         val tabs = state.value.tabs.filter { it.host.id == id }
@@ -363,7 +395,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
             open != null -> show(open)
             tabs.isNotEmpty() -> reconnect(tabs.last())
             // Android ended the app meanwhile, and its shells with it.
-            else -> state.value.library.hosts.find { it.id == id }?.let(::connect)
+            else -> host?.let(::connect)
         }
         state.update { it.copy(page = null) }
     }
@@ -371,8 +403,10 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     /** Tell of the end of [tab], unless the person sees it or wanted it. */
     private suspend fun watch(tab: Tab) {
         tab.status.first { it is Tab.Status.Ended }
-        if (tab.ended || leftAt == null) return
-        val told = Lost(tab.host.id, tab.host.label)
+        if (!tab.ended && leftAt != null) tellLost(Lost(tab.host.id, tab.host.label, MainActivity.SHELL))
+    }
+
+    private suspend fun tellLost(told: Lost) {
         lost.value = told
         delay(TELL_LOST)
         // Another one may have ended since.
@@ -447,7 +481,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.update { it.copy(page = null) }
     }
 
-    private suspend fun opened(page: Page? = state.value.page as? Page.Desktop) {
+    private suspend fun opened(page: Page? = state.value.page?.takeIf(Page::outlivesLock)) {
         refresh()
         state.update { it.copy(phase = Phase.Open, page = page, account = null) }
         goWhereWanted()
@@ -747,6 +781,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.value.browsers.forEach { it.close() }
         state.value.forwards.values.forEach { it.stop() }
         state.value.desktops.forEach { it.disconnect() }
+        if (state.value.monitor != null) state.update { it.copy(page = null) }
         cancelSignIn()
     }
 
@@ -761,12 +796,25 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         SessionService.start(app)
     }
 
-    /** Runs while its page is the one in front, and ends with it. */
-    fun monitor(host: Host) = show(Page.Monitor(Monitor(host) { vault.monitor(host.id, this) }))
+    /** Runs until its page is left, also while the app is not in sight. */
+    fun monitor(host: Host) {
+        show(Page.Monitor(Monitor(host, ::canSeeMonitor) { vault.monitor(host.id, this) }))
+        SessionService.start(app)
+    }
 
     init {
         scope.launch {
-            state.map { (it.page as? Page.Monitor)?.monitor }.distinctUntilChanged().collectLatest { it?.run() }
+            state.map { it.monitor }.distinctUntilChanged().collectLatest { monitor ->
+                if (monitor == null) return@collectLatest
+                coroutineScope {
+                    launch {
+                        monitor.status.collectLatest {
+                            if (it is Tab.Status.Ended && leftAt != null) tellLost(Lost(monitor.host.id, monitor.host.label, MainActivity.MONITOR))
+                        }
+                    }
+                    monitor.run()
+                }
+            }
         }
     }
 

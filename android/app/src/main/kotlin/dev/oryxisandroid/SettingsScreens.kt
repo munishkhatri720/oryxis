@@ -20,7 +20,6 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -127,6 +126,11 @@ private fun Security(ui: UiState, model: AppModel) {
     SwitchEntry(
         R.string.screenshots, if (screenshots) R.string.screenshots_on else R.string.screenshots_off,
         R.drawable.ic_screenshot, screenshots, onChange = model.settings::allowScreenshots,
+    )
+    val streamer by model.settings.streamer.collectAsStateWithLifecycle()
+    SwitchEntry(
+        R.string.streamer, if (streamer) R.string.streamer_on else R.string.streamer_off,
+        R.drawable.ic_eye, streamer, onChange = model.settings::setStreamer,
     )
     Entry(R.string.known_servers, ui.library.servers.size.toString(), R.drawable.ic_shield) { model.show(Page.Servers) }
 }

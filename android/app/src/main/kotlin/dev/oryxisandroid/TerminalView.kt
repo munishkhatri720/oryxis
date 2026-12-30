@@ -31,13 +31,17 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** A screen as the engine sent it, unpacked for drawing. */
-class Screen(val frame: ScreenFrame) {
+class Screen(val frame: ScreenFrame, streamer: Streamer? = null) {
     /** Three to a cell: character and flags, text colour, background. */
     val cells = IntArray(frame.cells.size / Int.SIZE_BYTES).also {
         ByteBuffer.wrap(frame.cells).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(it)
     }
     val cols = frame.cols.toInt()
     val rows = frame.rows.toInt()
+
+    init {
+        streamer?.hide(cells, cols)
+    }
 
     val isLight = Color.luminance(frame.background.toInt()) > 0.5f
 
@@ -69,6 +73,16 @@ class TerminalView(context: Context, private val settings: Settings, private val
         }
 
     private var screen: Screen? = null
+
+    /** Also for what is being typed; the screen comes covered. */
+    var streamer: Streamer? = null
+
+    /** The lines as they are drawn, for the tests. */
+    fun shown(): List<String> = screen?.run {
+        (0 until rows).map { row ->
+            (0 until cols).joinToString("") { String(Character.toChars(cells[(row * cols + it) * 3] and 0x1fffff)) }
+        }
+    }.orEmpty()
 
     /** What the keyboard is still composing; the server gets it whole. */
     private var composing = ""
@@ -246,8 +260,9 @@ class TerminalView(context: Context, private val settings: Settings, private val
         val bottom = top + cellHeight
         if (composing.isNotEmpty()) {
             run.setLength(0)
-            run.append(composing)
-            val cells = ceil(paint.measureText(composing) / cellWidth).toInt()
+            val shown = streamer?.hide(composing) ?: composing
+            run.append(shown)
+            val cells = ceil(paint.measureText(shown) / cellWidth).toInt()
             fillCells(canvas, row, col, col + cells, screen.frame.background.toInt())
             drawRun(canvas, row, col, UNDERLINE, color, cells)
             return

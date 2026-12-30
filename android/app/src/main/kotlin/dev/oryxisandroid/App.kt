@@ -42,10 +42,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +91,13 @@ private data class Shown(val ui: UiState, val tab: Place, val over: Place?) {
 @Composable
 fun App(model: AppModel) {
     val ui by model.ui.collectAsStateWithLifecycle()
+    val on by model.settings.streamer.collectAsStateWithLifecycle()
+    val streamer = remember(on, ui.library.hosts) { model.streamer() }
+    CompositionLocalProvider(LocalStreamer provides streamer) { Screens(ui, model) }
+}
+
+@Composable
+private fun Screens(ui: UiState, model: AppModel) {
     val inShell = ui.phase == Phase.Open && ui.page == null && ui.current != null
     // A shell has a background of its own, and a remote desktop is dark.
     val ground = ui.current?.ground?.collectAsStateWithLifecycle()?.value?.takeIf { inShell }
@@ -222,6 +229,7 @@ private fun Tabs(
                     actions = {
                         MoreMenu(
                             Place.others.map { MenuEntry(it.title, it.icon) { onOther(it) } } +
+                                streamerEntry(model) +
                                 MenuEntry(R.string.lock_the_app, R.drawable.ic_lock) { model.lock(byHand = true) },
                         )
                     },

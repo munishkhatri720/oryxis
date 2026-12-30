@@ -1,5 +1,8 @@
 package dev.oryxisandroid
 
+import java.io.FileOutputStream
+import org.junit.Assert.assertNotEquals
+import uniffi.oryxis_mobile.HostBrand
 import android.app.Activity
 import android.app.Instrumentation
 import android.app.KeyguardManager
@@ -15,6 +18,7 @@ import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.view.KeyEvent
 import android.view.View
@@ -107,6 +111,13 @@ class AppTest {
         val deadline = System.nanoTime() + 30_000_000_000
         while (true) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))
+            // Nothing is drawn while the app is away, and it would wait for that.
+            if (!app.activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                if (condition()) return
+                check(System.nanoTime() < deadline) { "$what, while away: never. ${model.ui.value.error}" }
+                Thread.sleep(20)
+                continue
+            }
             app.waitForIdle()
             if (condition()) {
                 // It may have come true just now: the screen follows.
@@ -928,6 +939,7 @@ class AppTest {
         waitFor("the prompt") { shell.session.value?.activity() is ShellActivity.Idle }
         app.runOnUiThread { model.leftForeground() }
         waitFor("the numbers") { now().shortCriticalText.orEmpty().startsWith("CPU") }
+        assertNotNull(now().getLargeIcon())
         assertTrue(text(), Regex("CPU \\d+% · Memory \\d+% · Disk \\d+%").matches(text()))
         assertEquals("Test box", title())
         assertEquals(listOf("Files", "Disconnect"), actions())
@@ -955,7 +967,12 @@ class AppTest {
         // One that the person closes is not told of.
         app.runOnUiThread { shell.disconnect() }
         waitFor("its end") { model.ui.value.tabs.single().status.value is Tab.Status.Ended }
-        waitFor("only what is still open") { title() == "Test box" }
+        // What is still open: the files, and where one is in them.
+        val directory = model.ui.value.browsers.single().directory.value
+        waitFor("the folder") { title() == directory.path }
+        assertTrue(text(), text().startsWith("Test box · ") && ("folder" in text() || "file" in text() || "Empty" in text()))
+        assertEquals(listOf("Shell", "Disconnect"), actions())
+        assertTrue(directory.path.substringAfterLast('/').startsWith(now().shortCriticalText!!.trimEnd('…')))
         app.runOnUiThread { model.enteredForeground() }
 
         // A copy takes the place, with how far it is.
@@ -977,6 +994,24 @@ class AppTest {
         assertEquals(50L, pace.speed)
         assertEquals(2L, pace.secondsLeft(Copying(1, true, "film.mkv", 100, 200)))
 
+        // Every state in its colour, with and without the server's logo.
+        val icons = LiveIcons(app.activity)
+        val signs = listOf(
+            R.drawable.ic_monitor to LiveColor.Calm, R.drawable.ic_terminal to LiveColor.Busy, R.drawable.ic_keyboard to LiveColor.Ask,
+            R.drawable.ic_check to LiveColor.Done, R.drawable.ic_warning to LiveColor.Trouble,
+            R.drawable.ic_upload to LiveColor.Upload, R.drawable.ic_download to LiveColor.Download,
+        )
+        val brands = listOf(null, HostBrand("ubuntu", 0xE95420u), HostBrand("debian", 0xA81D33u), HostBrand("linux", 0xFCC624u))
+        val sheet = Bitmap.createBitmap(200 * signs.size, 200 * (brands.size + 1), Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(sheet)
+        signs.forEachIndexed { x, (sign, color) ->
+            (brands.map { icons.picture(sign, color, it) } + icons.tracker(sign, color)).forEachIndexed { y, picture ->
+                assertNotEquals("nothing drawn", 0, picture.getPixel(96, 20))
+                canvas.drawBitmap(picture, 200f * x, 200f * y, null)
+            }
+        }
+        FileOutputStream("build/screens/40-island.png").use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
         // Whoever picks up the locked phone reads no names.
         val keyguard = app.activity.getSystemService(KeyguardManager::class.java)
         shadowOf(keyguard).setKeyguardLocked(true)
@@ -988,6 +1023,49 @@ class AppTest {
         app.runOnUiThread { model.lock(byHand = true) }
         waitFor("no name with the vault locked") { "Test box" !in now().extras.toString() }
         service.destroy()
+    }
+
+    @Test
+    fun streamerModeCoversAddresses() = inUse { _ ->
+        val streamer = Streamer(listOf("vps.example.com", "203.0.113.7", "localhost"))
+        val c = { n: Int -> "•".repeat(n) }
+        for ((text, shown) in listOf(
+            "me@203.0.113.7:22" to "me@${c(11)}:22",
+            "inet 10.0.0.12/24 brd 10.0.0.255" to "inet ${c(9)}/24 brd ${c(10)}",
+            "typing 203.0.113." to "typing ${c(10)}",
+            "ssh VPS.example.com now" to "ssh ${c(15)} now",
+            "root@ip-203-0-113-7:~#" to "root@ip-${c(11)}:~#",
+            "inet6 2001:db8::1/64" to "inet6 ${c(11)}/64",
+            "2001:db8:0:1:2:3:4:5" to c(20),
+            // Seen as they are.
+            "at 12:34:56 on 2026-12-30" to null, "ab:cd:ef:01:23:45" to null, "std::io and ::1" to null,
+            "127.0.0.1 localhost" to null, "openssl 3.0.13" to null, "myvps.example.com.au" to null, "1.2.3.4.5" to null,
+        )) assertEquals(shown ?: text, streamer.hide(text))
+
+        val tab = model.ui.value.tabs.single()
+        app.runOnUiThread { model.show(tab) }
+        fun covered(row: String) = terminalView(app.activity.window.decorView)?.shown().orEmpty().any { row in it }
+        val edge = tab.session.value!!.frame().cols.toInt() - 6
+        tab.text("clear; printf '%s\\n' 203.0.113.7 fe80::1; printf '%*s' $edge ''; echo 198.51.100.23\n")
+        waitFor("the addresses") { covered("203.0.113.7") && covered("fe80::1") }
+        app.runOnUiThread { model.settings.setStreamer(true) }
+        waitFor("nothing of them") { !covered("203") && !covered("fe80") && covered(c(11)) }
+        // Neither where one goes on in the next line.
+        assertTrue(!covered("198") && !covered("100.23"))
+        picture("41-streamer-shell")
+        app.runOnUiThread { model.show(null as Tab?) }
+        waitFor("the host's row") { app.onAllNodesWithText(c(9), substring = true).fetchSemanticsNodes().isNotEmpty() }
+        app.onNodeWithText("127.0.0.1", substring = true).assertDoesNotExist()
+        picture("41-streamer-hosts")
+        ofHost("Test box", "Edit")
+        // What the field shows; what it holds is still the address.
+        val address = app.onNodeWithText("127.0.0.1").fetchSemanticsNode().config
+        assertEquals(c(9), address[SemanticsProperties.EditableText].text)
+        picture("41-streamer-form")
+        app.runOnUiThread { model.show(null as Page?); model.settings.setStreamer(false) }
+        waitFor("the address again") { app.onAllNodesWithText("127.0.0.1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        more("Start streamer mode")
+        waitFor("it on") { model.settings.streamer.value }
     }
 
     @Test
@@ -1003,19 +1081,52 @@ class AppTest {
         app.runOnUiThread { model.settings.setAppearance(Appearance.Light) }
         picture("18-monitor-light")
 
-        // Out of sight nothing is asked, and the screen's end is the connection's.
+        // Away from the app, the notification shows it.
+        val service = Robolectric.buildService(SessionService::class.java, Intent(app.activity, SessionService::class.java))
+            .create().startCommand(0, 1)
+        val shown = shadowOf(app.activity.getSystemService(NotificationManager::class.java))
+        fun now() = shown.getNotification(1)
+        fun title() = now().extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        val power = shadowOf(app.activity.getSystemService(PowerManager::class.java))
         app.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        val left = monitor.samples.value.last()
+        waitFor("the server's numbers") { title() == "Monitoring Test box" && monitor.samples.value.last() !== left }
+        val text = now().extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString()
+        assertTrue(text, listOf("CPU ", "Memory ", "Load ", "Up ", "↓ ").all { it in text })
+        assertEquals(listOf("Shell", "Files", "Disconnect"), now().actions.map { it.title.toString() })
+        // The vault's own lock ends no connection, but hides the name.
+        app.runOnUiThread { model.lock() }
+        waitFor("no name") { title() == "Monitoring" && "Test box" !in now().extras.toString() }
+        assertEquals(1, server.connections())
+        app.runOnUiThread { model.unlock("correct horse", saved = false) }
+        waitFor("the name again") { title() == "Monitoring Test box" }
+
+        // With the screen off nobody sees it, and nothing is asked.
+        power.turnScreenOn(false)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4))
         Thread.sleep(500)
         shadowOf(Looper.getMainLooper()).idle()
         val seen = monitor.samples.value.size
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20))
         assertEquals(seen, monitor.samples.value.size)
+        power.turnScreenOn(true)
+        waitFor("another look while away") { monitor.samples.value.size > seen }
         app.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        waitFor("another look") { monitor.samples.value.size > seen }
         assertEquals(1, server.connections())
-        app.runOnUiThread { model.lock() }
+
+        // One that breaks off is told of, and a tap goes back to it.
+        app.runOnUiThread { model.leftForeground() }
+        server.cut()
+        waitFor("the loss") { title() == "Disconnected from Test box" }
+        val tapped = shadowOf(now().contentIntent).savedIntent
+        app.runOnUiThread {
+            model.enteredForeground()
+            Instrumentation().callActivityOnNewIntent(app.activity, tapped)
+        }
+        waitFor("it again") { monitor.status.value == Tab.Status.Open }
+        app.runOnUiThread { model.show(null as Page?) }
         waitFor("the end of the connection") { server.connections() == 0 }
+        service.destroy()
     }
 
     @Test

@@ -18,8 +18,9 @@ data class Copying(val count: Int, val upload: Boolean, val name: String, val by
     val percent: Int? get() = if (total > 0) (bytes * 100 / total).toInt().coerceIn(0, 100) else null
 }
 
-/** A shell that ended while the person was elsewhere. */
-data class Lost(val hostId: String, val name: String)
+/** A connection that ended while the person was elsewhere. [what]: the
+ *  action of [MainActivity] that brings it back. */
+data class Lost(val hostId: String, val name: String, val what: String)
 
 /** What goes on in the background: the names of the hosts are left out while
  *  the vault is locked. */

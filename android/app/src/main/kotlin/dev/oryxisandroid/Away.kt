@@ -37,18 +37,43 @@ sealed interface Doing {
         override val hostId: String, override val name: String, override val files: Boolean, val numbers: Numbers?,
     ) : Doing
 
+    /** The server that is monitored; [latest] is `null` before the first
+     *  answer. */
+    data class Watching(
+        override val hostId: String, override val name: String, override val files: Boolean, val latest: Vitals?,
+    ) : Doing {
+        val numbers get() = latest?.numbers()
+    }
+
+    data class Browsing(override val hostId: String, override val name: String, val directory: Browser.Directory) : Doing {
+        /** They are what it is about. */
+        override val files get() = false
+    }
+
     /** Without what is in the vault, or on the server. */
-    fun nameless(): Doing = when (this) {
-        is Asking -> copy(name = "")
-        is Running -> copy(name = "")
-        is Finished -> copy(name = "")
-        is Waiting -> copy(name = "", numbers = null)
+    fun nameless(): Doing = when (val it = called("")) {
+        is Waiting -> it.copy(numbers = null)
+        // Who watches a server wants to see it; how busy one of them is
+        // tells nobody which.
+        is Watching -> it
+        is Browsing -> it.copy(directory = Browser.Directory())
+        else -> it
+    }
+
+    fun called(name: String): Doing = when (this) {
+        is Asking -> copy(name = name)
+        is Running -> copy(name = name)
+        is Finished -> copy(name = name)
+        is Waiting -> copy(name = name)
+        is Watching -> copy(name = name)
+        is Browsing -> copy(name = name)
     }
 }
 
-/** Looks at the open shells for as long as [watch] runs. [canAsk]: whether
+/** Looks at the open shells for as long as [watch] runs. [screen]: what else
+ *  was on the screen when the person left. [canAsk]: whether
  *  somebody could see the numbers that a server is asked for. */
-class Away(private val shells: () -> List<Tab>, private val canAsk: () -> Boolean) {
+class Away(private val shells: () -> List<Tab>, private val screen: () -> Doing?, private val canAsk: () -> Boolean) {
     private val seen = HashMap<Tab, ShellActivity>()
     private val began = HashMap<Tab, Long>()
     private var finished: Pair<Tab, Doing.Finished>? = null
@@ -61,8 +86,18 @@ class Away(private val shells: () -> List<Tab>, private val canAsk: () -> Boolea
         while (true) {
             // The one that was on the screen comes first.
             val open = shells().filter { it.status.value == Tab.Status.Open && it.session.value != null }
-            tell(withContext(Dispatchers.Default) { look(open) })
-            val shown = open.firstOrNull()
+            val left = screen()
+            val shells = withContext(Dispatchers.Default) { look(open) }
+            tell(
+                when {
+                    left == null || shells is Doing.Asking -> shells ?: left
+                    left is Doing.Watching || shells == null || shells is Doing.Waiting -> left
+                    // What runs or has finished is news, and a folder is not.
+                    else -> shells
+                },
+            )
+            // Not beside something that has numbers of its own, or needs none.
+            val shown = if (left == null) open.firstOrNull() else null
             val now = SystemClock.elapsedRealtime()
             // The load is a difference: the first answer has none.
             val pause = if (numbers?.first !== shown || numbers?.second?.cpu == null) LOOK_MILLIS else ASK_MILLIS

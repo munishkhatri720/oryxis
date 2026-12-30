@@ -30,6 +30,16 @@ class Settings(context: Context) {
         screenshots.value = yes
     }
 
+    private val streaming = MutableStateFlow(stored.getBoolean("streamer", false))
+
+    /** Whether the addresses of servers are covered. */
+    val streamer = streaming.asStateFlow()
+
+    fun setStreamer(on: Boolean) {
+        stored.edit { putBoolean("streamer", on) }
+        streaming.value = on
+    }
+
     /** Dark, as a terminal is, until something else is chosen. */
     private val look = MutableStateFlow(
         Appearance.entries.find { it.name == stored.getString("appearance", null) } ?: Appearance.Dark,

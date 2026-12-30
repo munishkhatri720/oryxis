@@ -46,7 +46,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -68,7 +67,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -94,7 +92,7 @@ fun Field(
     singleLine = true,
     shape = MaterialTheme.shapes.small,
     enabled = enabled,
-    visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+    visualTransformation = if (secret) PasswordVisualTransformation() else covered(keyboard == KeyboardType.Uri),
     keyboardOptions = KeyboardOptions(
         autoCorrectEnabled = false,
         keyboardType = keyboard,
@@ -114,6 +112,7 @@ fun CodeField(label: String, value: String, onChange: (String) -> Unit) = Outlin
     minLines = 3,
     maxLines = 8,
     textStyle = TextStyle(fontFamily = FontFamily.Monospace),
+    visualTransformation = covered(false),
     // The keyboard type that neither corrects nor learns.
     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password),
     modifier = Modifier.fillMaxWidth(),
