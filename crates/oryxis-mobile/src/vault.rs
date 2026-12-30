@@ -44,6 +44,9 @@ pub struct Host {
     /// Whether this device can open it (SSH only, for now).
     pub supported: bool,
     pub options: HostOptions,
+    /// When a shell was last opened on it, in Unix seconds.
+    #[uniffi(default = None)]
+    pub last_used: Option<i64>,
 }
 
 /// What a host is drawn with.
@@ -180,6 +183,7 @@ impl MobileVault {
             .map(|c| Ok(Host {
                 options: options::read(&store, &c)?,
                 brand: brand_of(&c),
+                last_used: c.last_used.map(|t| t.timestamp()),
                 id: c.id.to_string(),
                 has_password: with_password.contains(&c.id),
                 supported: c.protocol == ConnectionProtocol::Ssh,

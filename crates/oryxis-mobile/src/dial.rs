@@ -13,7 +13,8 @@ use oryxis_ssh::{known_host_status, ConnectionResolver, KeyMaterial, SshEngine};
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
-use crate::MobileError;
+use crate::terminal::Palette;
+use crate::{appearance, MobileError};
 
 #[derive(Default)]
 struct Credentials {
@@ -28,6 +29,8 @@ pub(crate) struct DialPlan {
     credentials: Credentials,
     pub resolver: Option<ConnectionResolver>,
     pub startup: Option<Startup>,
+    /// The host's own colours, or its group's.
+    pub palette: Option<Palette>,
 }
 
 /// What happens first in a new shell.
@@ -124,7 +127,11 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
             conn.macs.clone(),
             conn.host_key_algorithms.clone(),
         );
-    Ok(DialPlan { conn, engine, credentials, resolver, startup })
+    let palette = match &conn.terminal_theme {
+        Some(name) => appearance::find(vault, name)?,
+        None => None,
+    };
+    Ok(DialPlan { conn, engine, credentials, resolver, startup, palette })
 }
 
 /// CHOSEN: under the idle timeout of common mobile carrier NATs, without

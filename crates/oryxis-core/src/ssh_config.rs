@@ -6,9 +6,9 @@
 //! (`Host *`, `Host *.example.com`) are skipped on import, they're
 //! templates, not concrete servers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use oryxis_core::models::connection::{AuthMethod, Connection, ProxyConfig, ProxyType};
+use crate::models::connection::{AuthMethod, Connection, ProxyConfig, ProxyType};
 
 /// One parsed `Host` block from an SSH config file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -48,13 +48,19 @@ pub struct SshConfigHost {
     /// `AddressFamily` directive: `inet` -> IPv4-only, `inet6` ->
     /// IPv6-only; `any`, missing, or anything else stays Auto
     /// (OpenSSH's own default is `any`).
-    pub address_family: oryxis_core::models::connection::AddressFamily,
+    pub address_family: crate::models::connection::AddressFamily,
 }
 
 /// Parse the contents of an `ssh_config` file into a list of concrete
 /// host blocks. Wildcards and the universal `*` block are dropped
 /// they're config templates, not importable servers.
 pub fn parse(text: &str) -> Vec<SshConfigHost> {
+    parse_for(text, home_dir().as_deref())
+}
+
+/// `home`: what `~` stands for. `None` leaves it as written, for a file
+/// that comes from another machine.
+pub fn parse_for(text: &str, home: Option<&Path>) -> Vec<SshConfigHost> {
     let mut hosts: Vec<SshConfigHost> = Vec::new();
     let mut current: Option<SshConfigHost> = None;
     for raw in text.lines() {
@@ -91,7 +97,7 @@ pub fn parse(text: &str) -> Vec<SshConfigHost> {
             "hostname" => host.hostname = Some(value.to_string()),
             "port" => host.port = value.parse().ok(),
             "user" => host.user = Some(value.to_string()),
-            "identityfile" => host.identity_files.push(expand_tilde(value)),
+            "identityfile" => host.identity_files.push(expand_tilde(value, home)),
             "proxyjump" => {
                 // OpenSSH allows `ProxyJump host1,host2,...`, keep only
                 // the first hop; multi-hop linking on import is more
@@ -110,7 +116,7 @@ pub fn parse(text: &str) -> Vec<SshConfigHost> {
                 host.forward_x11 |= value.eq_ignore_ascii_case("yes")
             }
             "addressfamily" => {
-                use oryxis_core::models::connection::AddressFamily;
+                use crate::models::connection::AddressFamily;
                 host.address_family = if value.eq_ignore_ascii_case("inet") {
                     AddressFamily::V4
                 } else if value.eq_ignore_ascii_case("inet6") {
@@ -209,8 +215,40 @@ pub fn to_connection(host: &SshConfigHost) -> Connection {
     // it, and an alias is free text. Runs after `User` / `Port` are
     // mapped, so the directives keep winning over the host string
     // (issue #171).
-    crate::importers::split_host_field(&mut conn);
+    split_host_field(&mut conn);
     conn
+}
+
+/// Move a user name and a port OUT of an imported host string. Foreign
+/// formats carry the value the user typed into THEIR host box, and
+/// several accept a whole `user@host:port` there (PuTTY splits one at
+/// connect time, and the clients that inherited its config layout do
+/// too). Our dial builds `{hostname}:{port}` verbatim, so an unsplit
+/// value reaches the resolver intact and fails as a DNS error that
+/// names nothing (issue #171).
+///
+/// The source's own dedicated fields win: a format that already mapped
+/// a user or a non-default port stated it more specifically than the
+/// host string did. A value that is not a target in any reading is
+/// left exactly as found, to be fixed by hand rather than guessed at.
+pub fn split_host_field(conn: &mut crate::models::connection::Connection) {
+    let Some(target) = crate::ssh_target::SshTarget::from_host_field(&conn.hostname) else {
+        return;
+    };
+    if target.host == conn.hostname && target.username.is_none() && target.port.is_none() {
+        return;
+    }
+    conn.hostname = target.host;
+    if let Some(user) = target.username
+        && conn.username.as_ref().is_none_or(|u| u.trim().is_empty())
+    {
+        conn.username = Some(user);
+    }
+    if let Some(port) = target.port
+        && Some(conn.port) == conn.protocol.default_port()
+    {
+        conn.port = port;
+    }
 }
 
 /// Link `ProxyJump` aliases to their target Connection ids in a
@@ -284,18 +322,12 @@ fn is_wildcard(alias: &str) -> bool {
     alias.contains('*') || alias.contains('?')
 }
 
-fn expand_tilde(path: &str) -> PathBuf {
-    if let Some(rest) = path.strip_prefix("~/")
-        && let Some(home) = home_dir()
-    {
-        return home.join(rest);
+fn expand_tilde(path: &str, home: Option<&Path>) -> PathBuf {
+    match (path.strip_prefix('~'), home) {
+        (Some(""), Some(home)) => home.to_path_buf(),
+        (Some(rest), Some(home)) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(path),
     }
-    if path == "~"
-        && let Some(home) = home_dir()
-    {
-        return home;
-    }
-    PathBuf::from(path)
 }
 
 fn home_dir() -> Option<PathBuf> {

@@ -20,7 +20,7 @@ const MAX_GPUS: usize = 8;
 const MAX_NAME: usize = 120;
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct Space {
+pub struct Usage {
     pub used: u64,
     pub total: u64,
 }
@@ -35,7 +35,7 @@ pub struct Load {
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct Disk {
     pub mount: String,
-    pub space: Space,
+    pub space: Usage,
 }
 
 /// Bytes per second.
@@ -49,7 +49,7 @@ pub struct Network {
 pub struct Gpu {
     pub name: Option<String>,
     pub percent: f32,
-    pub memory: Option<Space>,
+    pub memory: Option<Usage>,
     pub celsius: Option<i32>,
 }
 
@@ -58,8 +58,8 @@ pub struct Gpu {
 pub struct Vitals {
     /// Over the time since the sample before, so the first has none.
     pub cpu_percent: Option<f32>,
-    pub memory: Option<Space>,
-    pub swap: Option<Space>,
+    pub memory: Option<Usage>,
+    pub swap: Option<Usage>,
     pub load: Option<Load>,
     /// Like the processor's, `None` in the first sample.
     pub network: Option<Network>,
@@ -94,15 +94,15 @@ impl HostMonitor {
         let counted = now.net_rx != 0 || now.net_tx != 0;
         Vitals {
             cpu_percent: sample.cpu.map(|c| percent(c.pct)),
-            memory: sample.mem.map(|m| Space { used: m.used, total: m.total }),
-            swap: sample.mem.filter(|m| m.swap_total > 0).map(|m| Space { used: m.swap_used, total: m.swap_total }),
+            memory: sample.mem.map(|m| Usage { used: m.used, total: m.total }),
+            swap: sample.mem.filter(|m| m.swap_total > 0).map(|m| Usage { used: m.swap_used, total: m.swap_total }),
             load: sample.load.map(|l| Load { one: l.one, five: l.five, fifteen: l.fifteen }),
             // A server without counters reads as one that never sent a byte.
             network: sample.net.filter(|_| counted).map(|n| Network { received: n.rx_bps, sent: n.tx_bps }),
             disks: select_disks(self.disks.as_deref(), sample.disks)
                 .into_iter()
                 .take(MAX_DISKS)
-                .map(|d| Disk { mount: name(&d.mount), space: Space { used: d.used, total: d.total } })
+                .map(|d| Disk { mount: name(&d.mount), space: Usage { used: d.used, total: d.total } })
                 .collect(),
             gpus: sample
                 .gpus
@@ -111,7 +111,7 @@ impl HostMonitor {
                 .map(|g| Gpu {
                     name: g.name.as_deref().map(name),
                     percent: percent(g.util_pct),
-                    memory: g.mem_used.zip(g.mem_total).map(|(used, total)| Space { used, total }),
+                    memory: g.mem_used.zip(g.mem_total).map(|(used, total)| Usage { used, total }),
                     celsius: g.temp_c,
                 })
                 .collect(),

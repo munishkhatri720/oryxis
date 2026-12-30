@@ -7,6 +7,7 @@
 
 #[cfg(target_os = "android")]
 mod android;
+mod appearance;
 mod backup;
 mod dial;
 mod error;
@@ -19,10 +20,12 @@ mod prompts;
 mod service;
 mod session;
 mod sign_in;
+mod ssh_config;
 mod sync;
 mod terminal;
 mod vault;
 
+pub use appearance::{standard_terminal_colors, TerminalColors};
 pub use backup::{
     backup_folder_typed, new_repository_page, new_token_page, suggest_passphrase, BackupAccount, BackupProblem,
     BackupStatus, RecoverySheet,
@@ -30,13 +33,16 @@ pub use backup::{
 pub use error::MobileError;
 pub use files::{FileBrowser, FileKind, Progress, RemoteFile};
 pub use forwards::{stays_on_device, Forward, ForwardDirection, ForwardDraft, ForwardListener, RunningForward};
-pub use library::{Identity, IdentityDraft, Key, KeyKind, KnownServer, Snippet, SnippetDraft};
-pub use monitor::{Disk, Gpu, HostMonitor, Load, Network, Space, Vitals};
+pub use library::{
+    fill_snippet, Identity, IdentityDraft, Key, KeyKind, KnownServer, Snippet, SnippetDraft, SnippetVariable,
+};
+pub use monitor::{Disk, Gpu, HostMonitor, Load, Network, Usage, Vitals};
 pub use options::{EnvironmentVariable, HostOptions, HostProxy, ProxyKind, SavedProxy};
 pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt};
 pub use service::{backup_services, redirect_address, BackupService};
 pub use session::{CommandResult, SessionListener, TerminalSession};
 pub use sign_in::BrowserSignIn;
+pub use ssh_config::ConfigHost;
 pub use sync::{is_pairing_link, PairingOffer, Peer, SyncListener, SyncSettings, SyncStatus};
 pub use terminal::{
     CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,

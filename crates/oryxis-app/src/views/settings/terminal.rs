@@ -1,5 +1,6 @@
 //! Settings -> Terminal section view. Split out of views/settings/mod.rs.
 
+use oryxis_terminal::ThemePalette as _;
 use super::*;
 use iced::widget::column;
 

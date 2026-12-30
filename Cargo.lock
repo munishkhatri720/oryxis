@@ -6535,6 +6535,7 @@ dependencies = [
  "encoding_rs",
  "hmac 0.13.0",
  "libc",
+ "proptest",
  "regex",
  "serde",
  "serde_json",
@@ -6835,6 +6836,7 @@ version = "0.1.0"
 dependencies = [
  "alacritty_terminal",
  "iced",
+ "oryxis-core",
  "portable-pty",
  "regex",
  "tokio",

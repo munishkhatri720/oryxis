@@ -55,6 +55,7 @@ import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.PairingOffer
 import uniffi.oryxis_mobile.Peer
 import uniffi.oryxis_mobile.RecoverySheet
+import uniffi.oryxis_mobile.SavedProxy
 import uniffi.oryxis_mobile.Snippet
 import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.SyncListener
@@ -66,7 +67,8 @@ enum class Phase { Loading, Create, Locked, Open }
 
 /** A form or list opened over the main sections. */
 sealed interface Page {
-    data class EditHost(val host: Host?) : Page
+    /** [copyOf]: a new host that starts as another one is. */
+    data class EditHost(val host: Host?, val copyOf: Host? = null) : Page
     data class EditIdentity(val identity: Identity?) : Page
     data class EditSnippet(val snippet: Snippet?) : Page
     data class EditForward(val rule: Forward?) : Page
@@ -104,6 +106,7 @@ data class Library(
     val snippets: List<Snippet> = emptyList(),
     val servers: List<KnownServer> = emptyList(),
     val forwards: List<Forward> = emptyList(),
+    val proxies: List<SavedProxy> = emptyList(),
 )
 
 /** Where the vault is kept besides this phone. */
@@ -335,7 +338,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private fun refresh() {
         val library = Library(
             vault.hosts(), vault.groups(), vault.keys(), vault.identities(), vault.snippets(), vault.knownServers(),
-            vault.forwards(),
+            vault.forwards(), vault.proxies(),
         )
         state.update { it.copy(library = library) }
         // Deleted here or on another device: nothing would be left to turn it off with.
@@ -636,6 +639,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
                 // The view asks for its real size once it is drawn.
                 val session = withContext(Dispatchers.Default) { vault.connect(host.id, 80u, 24u, this@AppModel, tab) }
                 tab.opened(session)
+                // The host is the last one used now.
+                changed(true)
             } catch (e: MobileException) {
                 tab.failed(e.message)
             }

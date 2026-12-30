@@ -8,8 +8,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::dial::{DialPlan, Startup};
-use crate::terminal::{clamp_size, KeyModifiers, Requests, ScreenFrame, Terminal, TerminalKey};
-use crate::{prompts, ConnectPrompts, MobileError};
+use crate::terminal::{clamp_size, KeyModifiers, Palette, Requests, ScreenCursorShape, ScreenFrame, Terminal, TerminalKey};
+use crate::{prompts, ConnectPrompts, MobileError, TerminalColors};
 
 /// CHOSEN: long enough for a slow command, short enough that a wedged
 /// host gives the screen back.
@@ -75,6 +75,8 @@ impl Screen {
 pub struct TerminalSession {
     session: Arc<SshSession>,
     screen: Arc<Screen>,
+    /// The host's own colours.
+    palette: Option<Palette>,
 }
 
 impl TerminalSession {
@@ -95,6 +97,13 @@ impl TerminalSession {
         // Before the read: a change during it is announced again.
         self.screen.announced.store(false, Ordering::Release);
         self.screen.terminal().frame()
+    }
+
+    /// `colors` are for a host that has none of its own.
+    pub fn set_look(&self, colors: TerminalColors, cursor: ScreenCursorShape) {
+        let palette = self.palette.clone().unwrap_or_else(|| colors.into());
+        self.screen.terminal().set_look(palette, cursor);
+        self.screen.announce();
     }
 
     pub fn key(&self, key: TerminalKey, modifiers: KeyModifiers) {
@@ -214,6 +223,7 @@ pub(crate) async fn open(
     let (host, unknown) = ((plan.conn.id, plan.conn.hostname.clone()), plan.conn.detected_os.is_none());
     plan.forward_agent();
     let startup = plan.startup.take();
+    let palette = plan.palette.take();
     let (session, mut output) = dial(plan, Arc::clone(&vault), cols, rows, prompts).await?;
     let session = Arc::new(session);
     if unknown {
@@ -231,8 +241,12 @@ pub(crate) async fn open(
             }
         });
     }
+    let mut terminal = Terminal::new(cols, rows);
+    if let Some(own) = &palette {
+        terminal.set_look(own.clone(), ScreenCursorShape::Block);
+    }
     let screen = Arc::new(Screen {
-        terminal: Mutex::new(Terminal::new(cols, rows)),
+        terminal: Mutex::new(terminal),
         announced: AtomicBool::new(false),
         listener,
     });
@@ -264,7 +278,7 @@ pub(crate) async fn open(
         }
         shown.listener.closed();
     });
-    Ok(Arc::new(TerminalSession { session, screen }))
+    Ok(Arc::new(TerminalSession { session, screen, palette }))
 }
 
 pub(crate) async fn run(

@@ -5,6 +5,8 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+enum class Appearance { System, Dark, Light }
+
 /** What this phone remembers outside the vault: nothing secret. */
 class Settings(context: Context) {
     private val stored = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -25,6 +27,17 @@ class Settings(context: Context) {
     fun allowScreenshots(yes: Boolean) {
         stored.edit { putBoolean("screenshots", yes) }
         screenshots.value = yes
+    }
+
+    /** Dark, as a terminal is, until something else is chosen. */
+    private val look = MutableStateFlow(
+        Appearance.entries.find { it.name == stored.getString("appearance", null) } ?: Appearance.Dark,
+    )
+    val appearance = look.asStateFlow()
+
+    fun setAppearance(chosen: Appearance) {
+        stored.edit { putString("appearance", chosen.name) }
+        look.value = chosen
     }
 
     var fontSize: Float

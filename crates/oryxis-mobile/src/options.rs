@@ -60,6 +60,9 @@ pub struct HostOptions {
     pub notes: Option<String>,
     /// `0xRRGGBB`, behind the icon. `None` is the icon's own.
     pub color: Option<u32>,
+    /// A theme of `MobileVault.terminal_themes`. `None` is its group's, or
+    /// the one chosen for all shells.
+    pub terminal_theme: Option<String>,
 }
 
 fn kind_of(proxy: &ProxyType) -> ProxyKind {
@@ -72,12 +75,14 @@ fn kind_of(proxy: &ProxyType) -> ProxyKind {
 }
 
 /// `0xRRGGBB` of the desktop's `#RRGGBB`.
+pub(crate) fn hex(text: &str) -> Option<u32> {
+    let digits = text.trim().trim_start_matches('#');
+    if digits.len() == 6 { u32::from_str_radix(digits, 16).ok() } else { None }
+}
+
 pub(crate) fn color_of(conn: &Connection) -> Option<u32> {
     // The icon's colour, before the accent that stands in for it.
-    [&conn.custom_color, &conn.color].into_iter().flatten().find_map(|text| {
-        let digits = text.trim().trim_start_matches('#');
-        if digits.len() == 6 { u32::from_str_radix(digits, 16).ok() } else { None }
-    })
+    [&conn.custom_color, &conn.color].into_iter().flatten().find_map(|text| hex(text))
 }
 
 fn filled(text: Option<String>) -> Option<String> {
@@ -110,6 +115,7 @@ pub(crate) fn read(store: &VaultStore, conn: &Connection) -> Result<HostOptions,
         tags: conn.tags.clone(),
         notes: conn.notes.clone(),
         color: color_of(conn),
+        terminal_theme: conn.terminal_theme.clone(),
     })
 }
 
@@ -150,6 +156,7 @@ pub(crate) fn apply(conn: &mut Connection, options: HostOptions) -> Result<(), M
     }
     conn.tags = tags;
     conn.notes = filled(options.notes);
+    conn.terminal_theme = options.terminal_theme;
     if options.color != before {
         conn.custom_color = options.color.map(|c| format!("#{:06X}", c & 0xff_ffff));
         // Or the accent would show again.

@@ -37,6 +37,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.core.os.BundleCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
 import java.io.ByteArrayOutputStream
@@ -63,13 +64,19 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import uniffi.oryxis_mobile.BackupAccount
+import uniffi.oryxis_mobile.EnvironmentVariable
 import uniffi.oryxis_mobile.FileKind
+import uniffi.oryxis_mobile.ForwardDirection
+import uniffi.oryxis_mobile.ForwardDraft
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
+import uniffi.oryxis_mobile.HostOptions
+import uniffi.oryxis_mobile.IdentityDraft
 import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.RemoteFile
+import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.TerminalKey
 
 /** The whole app, with the real engine, against a real SSH server. */
@@ -100,6 +107,24 @@ class AppTest {
         app.onNode(hasText(field) and hasSetTextAction()).performScrollTo().performTextInput(text)
 
     private fun tap(text: String) = app.onAllNodesWithText(text).onLast().performClick()
+
+    /** A place or an action behind the three dots. */
+    private fun more(name: String) {
+        app.onNodeWithContentDescription("More").performClick()
+        tap(name)
+        app.waitForIdle()
+    }
+
+    private fun ofHost(name: String, action: String) {
+        app.onNodeWithContentDescription("Actions for $name").performClick()
+        tap(action)
+    }
+
+    private fun goBack() {
+        app.waitForIdle()
+        app.runOnUiThread { app.activity.onBackPressedDispatcher.onBackPressed() }
+        app.waitForIdle()
+    }
 
     private fun picture(name: String) {
         app.waitForIdle()
@@ -184,7 +209,7 @@ class AppTest {
         app.waitForIdle()
         app.onNodeWithText("Tap to fix this").assertDoesNotExist()
 
-        tap("Settings")
+        more("Settings")
         picture("9-settings")
         tap("Sync with your devices")
         app.onNodeWithText("Sync this phone").performClick()
@@ -314,7 +339,7 @@ class AppTest {
     fun aShellOpensOnAHostAddedWithAGeneratedKey() {
         createVaultWithoutBackup()
 
-        tap("Keys")
+        more("Keys and identities")
         app.onNodeWithContentDescription("Add").performClick()
         tap("Generate a key")
         type("Name", "phone")
@@ -324,8 +349,8 @@ class AppTest {
 
         val key = model.ui.value.library.keys.single()
         Sshd(files.root, key.publicKey).use { server ->
-            tap("Hosts")
-            app.onNodeWithContentDescription("Add").performClick()
+            app.onNodeWithContentDescription("Back").performClick()
+            tap("Add a host")
             type("Address", "127.0.0.1")
             type("Name", "Test box")
             type("Username", server.user)
@@ -414,7 +439,7 @@ class AppTest {
             tap("Reconnect")
             val again = model.ui.value.current!!
             waitFor("the second shell") { again.status.value == Tab.Status.Open }
-            app.onNodeWithContentDescription("Close").performClick()
+            more("Close")
             waitFor("no tabs") { model.ui.value.tabs.isEmpty() }
         }
     }
@@ -445,7 +470,7 @@ class AppTest {
         far.resolve("notes.txt").writeText("from the server")
         far.resolve(".hidden").writeText("")
         far.resolve("Pictures").mkdir()
-        app.onNodeWithContentDescription("Files").performClick()
+        ofHost("Test box", "Files")
         waitFor("the host key question") { model.ui.value.question is Question.HostKey }
         tap("Trust")
         val browser = model.ui.value.browsers.single()
@@ -472,7 +497,7 @@ class AppTest {
         picture("10-transfers")
         tap("Replace")
         waitFor("the new photo") { far.resolve("Pictures/photo.jpg").readText() == "another" }
-        app.runOnUiThread { app.activity.onBackPressedDispatcher.onBackPressed() }
+        goBack()
         waitFor("the way back") { browser.directory.value.path == far.path && !browser.directory.value.busy }
 
         val saved = ByteArrayOutputStream()
@@ -494,7 +519,7 @@ class AppTest {
         waitFor("the deletion") { !far.resolve("Pictures").exists() && !browser.directory.value.busy }
         assertEquals(null, browser.directory.value.error)
 
-        app.onNodeWithContentDescription("Disconnect").performClick()
+        more("Disconnect")
         waitFor("no browser") { model.ui.value.browsers.isEmpty() && model.ui.value.page == null }
     }
 
@@ -536,7 +561,7 @@ class AppTest {
         Files.createSymbolicLink(far.resolve("site/images/up").toPath(), far.resolve("site").toPath())
         Files.createSymbolicLink(far.resolve("site/broken").toPath(), far.resolve("nowhere").toPath())
         Files.createSymbolicLink(far.resolve("site/link.txt").toPath(), far.resolve("notes.txt").toPath())
-        app.onNodeWithContentDescription("Files").performClick()
+        ofHost("Test box", "Files")
         waitFor("the host key question") { model.ui.value.question is Question.HostKey }
         tap("Trust")
         val browser = model.ui.value.browsers.single()
@@ -676,7 +701,7 @@ class AppTest {
     @Test
     fun aKeyIsMadeWhileAddingAHost() {
         createVaultWithoutBackup()
-        app.onNodeWithContentDescription("Add").performClick()
+        tap("Add a host")
         type("Address", "example.org")
         type("Username", "ubuntu")
         app.onNodeWithText("Generate a key").performScrollTo().performClick()
@@ -711,8 +736,8 @@ class AppTest {
     @Test
     fun aPortIsForwarded() = withHost { server ->
         val port = ServerSocket(0).use { it.localPort }
-        tap("Forwarding")
-        app.onNodeWithContentDescription("Add").performClick()
+        more("Port forwarding")
+        tap("New port forward")
         type("Name", "ssh, again")
         type("Port to open", port.toString())
         type("Destination port", server.port.toString())
@@ -736,7 +761,7 @@ class AppTest {
 
     @Test
     fun aServerIsWatchedWhileItsScreenIsOpen() = withHost { server ->
-        app.onNodeWithContentDescription("Monitor").performClick()
+        ofHost("Test box", "Monitor")
         waitFor("the host key question") { model.ui.value.question is Question.HostKey }
         tap("Trust")
         val monitor = (model.ui.value.page as Page.Monitor).monitor
@@ -744,6 +769,8 @@ class AppTest {
         app.onNodeWithText("Memory").assertExists()
         waitFor("a graph") { monitor.samples.value.size > 6 }
         picture("18-monitor")
+        app.runOnUiThread { model.settings.setAppearance(Appearance.Light) }
+        picture("18-monitor-light")
 
         // Out of sight nothing is asked, and the screen's end is the connection's.
         app.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
@@ -761,11 +788,74 @@ class AppTest {
     }
 
     @Test
+    fun aHostKeepsItsOptionsThroughAnEdit() = withHost {
+        val box = model.ui.value.library.hosts.single()
+        val options = HostOptions(
+            startupCommand = "echo started-\$((1+1))", startupSnippet = null,
+            environment = listOf(EnvironmentVariable("LANG", "C.UTF-8")), agentForwarding = false, keepalive = 45u,
+            savedProxy = null, proxy = null, tags = listOf("web, public", "prod"), notes = "In the basement", color = 0x123456u,
+        )
+        fun save(name: String, options: HostOptions, id: String? = null) {
+            app.runOnUiThread {
+                model.save(
+                    HostDraft(
+                        id, name, box.hostname, box.port, box.username, HostAuth.AUTO, null,
+                        keyId = box.keyId, identityId = null, group = null, jumpHosts = emptyList(), options = options,
+                    ),
+                )
+            }
+            waitFor(name) { model.ui.value.library.hosts.any { it.label == name && it.options == options } && !model.ui.value.busy }
+        }
+        fun stored() = model.ui.value.library.hosts.first { it.id == box.id }
+        save("Test box", options, box.id)
+
+        ofHost("Test box", "Edit")
+        app.onNode(hasText("Name") and hasSetTextAction()).performTextReplacement("Renamed")
+        tap("Save")
+        waitFor("the new name") { stored().label == "Renamed" && model.ui.value.page == null }
+        assertEquals(options, stored().options)
+
+        ofHost("Renamed", "Edit")
+        app.onNodeWithText("Advanced").performScrollTo().performClick()
+        app.onNodeWithText("Tags").performScrollTo()
+        picture("24-options")
+        app.onNodeWithText("Forward the SSH agent").performScrollTo().performClick()
+        app.onNodeWithText("Turn it on only for servers you trust", substring = true).performScrollTo()
+        picture("24-options-more")
+        app.onNodeWithContentDescription("Blue").performScrollTo().performClick()
+        app.runOnUiThread { model.settings.setAppearance(Appearance.Light) }
+        picture("24-options-light")
+        tap("Save")
+        waitFor("the change") { stored().options.agentForwarding && model.ui.value.page == null }
+        assertEquals(options.copy(agentForwarding = true, color = 0x2F6FDEu), stored().options)
+
+        // Found by a tag and by a note, and first in a longer list once used.
+        val nothing = options.copy(startupCommand = null, environment = emptyList(), tags = emptyList(), notes = null)
+        for (n in 1..6) save("Box $n", nothing)
+        app.onNodeWithText("Recent").assertDoesNotExist()
+        for (word in listOf("public", "basement")) {
+            app.onNode(hasSetTextAction()).performTextReplacement(word)
+            app.waitForIdle()
+            app.onNodeWithText("Renamed").assertExists()
+            app.onNodeWithText("Box 1").assertDoesNotExist()
+        }
+        tap("Renamed")
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        waitFor("the startup command") { "\nstarted-2" in screenText() }
+        waitFor("the use") { stored().lastUsed != null }
+        goBack()
+        app.onNodeWithContentDescription("Clear the search").performClick()
+        app.onNodeWithText("Recent").assertExists()
+        picture("24-recent")
+    }
+
+    @Test
     fun screenshotsAreBlockedUntilAllowed() {
         fun blocked() = app.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
         createVaultWithoutBackup()
         assertTrue(blocked())
-        tap("Settings")
+        more("Settings")
         app.onNodeWithContentDescription("Allow screenshots").performScrollTo().performClick()
         waitFor("screenshots") { !blocked() }
         picture("12-settings")
@@ -804,5 +894,154 @@ class AppTest {
         assertEquals(Phase.Open, model.ui.value.phase)
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
         assertEquals(Phase.Locked, model.ui.value.phase)
+    }
+
+    /** A vault as somebody uses it, and a shell and files open on its first host. */
+    private fun inUse(use: (Sshd) -> Unit) = withHost { server ->
+        val vault = AppModel::class.java.getDeclaredField("vault").apply { isAccessible = true }.get(model) as MobileVault
+        fun host(name: String, address: String, user: String, group: String?) = vault.saveHost(
+            HostDraft(
+                null, name, address, 22u, user, HostAuth.PASSWORD, "hunter2",
+                keyId = null, identityId = null, group = group, jumpHosts = emptyList(),
+            ),
+        )
+        host("Web server", "web.example.org", "ubuntu", "Work")
+        host("Database", "10.0.4.17", "debian", "Work")
+        host("Build machine", "ci.example.org", "fedora", "Work")
+        host("Living room Pi", "192.168.1.20", "pi", "Home")
+        val box = model.ui.value.library.hosts.single()
+        vault.saveSnippet(SnippetDraft(null, "Disk space", "df -h --output=source,pcent,target | sort"))
+        vault.saveSnippet(SnippetDraft(null, "Follow the log", "journalctl -fu nginx"))
+        vault.saveForward(
+            ForwardDraft(null, "Grafana", ForwardDirection.LOCAL, box.id, "127.0.0.1", 13000u, "127.0.0.1", 3000u),
+        )
+        vault.saveForward(ForwardDraft(null, "Proxy", ForwardDirection.DYNAMIC, box.id, "127.0.0.1", 1080u, "", 0u))
+        app.runOnUiThread { model.save(IdentityDraft(null, "Admin", "root", null, box.keyId)) }
+        waitFor("all of it") { model.ui.value.library.run { hosts.size == 5 && identities.size == 1 } && !model.ui.value.busy }
+
+        val far = files.newFolder("home")
+        listOf("Pictures", "projects").forEach { far.resolve(it).mkdir() }
+        listOf("backup.tar.gz", "deploy.sh", "notes.txt", "photo.jpg", "server.pem").forEach { far.resolve(it).writeText("text") }
+        tap("Test box")
+        waitFor("the host key question") { model.ui.value.question is Question.HostKey }
+        tap("Trust")
+        waitFor("the shell") { model.ui.value.current!!.status.value == Tab.Status.Open }
+        app.runOnUiThread { model.browse(box) }
+        val browser = model.ui.value.browsers.single()
+        waitFor("the files") { browser.directory.value.path.isNotEmpty() && !browser.directory.value.busy }
+        app.runOnUiThread { browser.open(far.path) }
+        waitFor("the folder") { browser.directory.value.path == far.path && !browser.directory.value.busy }
+        app.runOnUiThread { model.show(null as Page?) }
+        goBack()
+        use(server)
+    }
+
+    /** Every place of the app, for a person to look at. */
+    private fun pictures(of: String) {
+        val box = model.ui.value.library.hosts.first { it.label == "Test box" }
+        app.onNodeWithContentDescription("Connected").assertExists()
+        picture("$of-hosts")
+        app.onNodeWithContentDescription("More").performClick()
+        picture("$of-more")
+        goBack()
+        app.runOnUiThread { model.show(Page.EditHost(box)) }
+        picture("$of-host")
+        app.runOnUiThread { model.show(Page.Files(model.ui.value.browsers.single())) }
+        picture("$of-files")
+        app.runOnUiThread { model.show(null as Page?) }
+        tap("Sessions")
+        picture("$of-sessions")
+        tap("Snippets")
+        picture("$of-snippets")
+        // Back goes to the hosts before it leaves the app.
+        goBack()
+        app.onNodeWithContentDescription("Connected").assertExists()
+        for ((name, place) in listOf("keys" to "Keys and identities", "forwards" to "Port forwarding", "settings" to "Settings")) {
+            more(place)
+            picture("$of-$name")
+            goBack()
+        }
+        app.runOnUiThread { model.show(model.ui.value.tabs.first()) }
+        waitFor("the prompt") { screenText().isNotBlank() }
+        picture("$of-shell")
+        goBack()
+    }
+
+    @Test
+    fun theAppIsDarkOrLight() = inUse {
+        fun darkIcons() = WindowCompat.getInsetsController(app.activity.window, app.activity.window.decorView)
+            .isAppearanceLightStatusBars
+        for (look in listOf("Dark", "Light")) {
+            more("Settings")
+            tap(look)
+            app.waitForIdle()
+            assertEquals(look, model.settings.appearance.value.name)
+            assertEquals(look == "Light", darkIcons())
+            goBack()
+            pictures("20-${look.lowercase()}")
+        }
+        // A shell is dark all the same.
+        app.runOnUiThread { model.connect(model.ui.value.library.hosts.first { it.label == "Test box" }) }
+        waitFor("the second shell") { model.ui.value.current!!.status.value == Tab.Status.Open }
+        assertTrue(!darkIcons())
+        app.onNodeWithText("Ctrl").performClick()
+        picture("20-light-shells")
+        goBack()
+        assertTrue(darkIcons())
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land-420dpi")
+    fun theAppFitsAPhoneHeldSideways() = inUse { pictures("21-sideways") }
+
+    @Test
+    @Config(fontScale = 1.5f)
+    fun theAppFitsLargeText() = inUse { pictures("22-large") }
+
+    @Test
+    fun hostsAreFoldedUpFoundCopiedAndDeleted() {
+        createVaultWithoutBackup()
+        picture("23-no-hosts")
+        tap("Sessions")
+        app.onNodeWithText("Nothing is open").assertExists()
+        picture("23-no-sessions")
+        tap("Choose a host")
+        app.runOnUiThread {
+            model.save(
+                HostDraft(
+                    null, "Web server", "web.example.org", 2222u, "ubuntu", HostAuth.PASSWORD, "hunter2",
+                    keyId = null, identityId = null, group = "Work", jumpHosts = emptyList(),
+                ),
+            )
+        }
+        waitFor("the host") { model.ui.value.library.hosts.size == 1 && !model.ui.value.busy }
+        tap("Work")
+        app.onNodeWithText("Web server").assertDoesNotExist()
+        app.onNode(hasSetTextAction()).performTextInput("example")
+        app.onNodeWithText("Web server").assertExists()
+        app.onNodeWithContentDescription("Clear the search").performClick()
+        app.onNodeWithText("Web server").assertDoesNotExist()
+        tap("Work")
+
+        app.onNodeWithText("Web server").performTouchInput { longClick() }
+        picture("23-actions")
+        tap("Duplicate")
+        app.onNodeWithText("Web server (copy)").assertExists()
+        // The app does not know it, and says so.
+        app.onNodeWithText("The saved password is not copied", substring = true).assertExists()
+        tap("Save")
+        waitFor("the copy") { model.ui.value.library.hosts.size == 2 && model.ui.value.page == null }
+        val copy = model.ui.value.library.hosts.first { it.label == "Web server (copy)" }
+        assertEquals("ubuntu@web.example.org:2222", address(copy))
+        assertEquals("Work", copy.group)
+        assertTrue(!copy.hasPassword)
+
+        ofHost("Web server (copy)", "Delete")
+        tap("Cancel")
+        assertEquals(2, model.ui.value.library.hosts.size)
+        ofHost("Web server (copy)", "Delete")
+        tap("Delete")
+        waitFor("one host") { model.ui.value.library.hosts.size == 1 && !model.ui.value.busy }
+        assertEquals("Web server", model.ui.value.library.hosts.single().label)
     }
 }

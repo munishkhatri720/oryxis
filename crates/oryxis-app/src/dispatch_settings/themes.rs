@@ -1,5 +1,6 @@
 //! Settings dispatch helpers: themes. Split out of dispatch_settings/mod.rs.
 
+use oryxis_terminal::ThemePalette as _;
 use super::*;
 
 /// Read a picked theme file with a sanity cap: real scheme files are a

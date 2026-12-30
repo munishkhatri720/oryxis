@@ -13,12 +13,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -35,7 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import uniffi.oryxis_mobile.Space
+import uniffi.oryxis_mobile.Usage
 import uniffi.oryxis_mobile.Vitals
 
 // Checked against each other, and the cards, for the colour blind.
@@ -51,14 +49,20 @@ fun MonitorScreen(monitor: Monitor, ui: UiState, onBack: () -> Unit) {
         onStopOrDispose { monitor.visible.value = false }
     }
     Form(R.string.monitor, ui, onBack) {
-        Text(monitor.host.label, style = MaterialTheme.typography.titleMedium)
+        Row(Modifier, Arrangement.spacedBy(Space.gap), Alignment.CenterVertically) {
+            HostIcon(monitor.host)
+            Column {
+                Text(monitor.host.label, style = MaterialTheme.typography.titleLarge)
+                Hint(address(monitor.host))
+            }
+        }
         when (val now = status) {
             is Tab.Status.Ended -> {
-                Text(now.error ?: stringResource(R.string.connection_lost), color = MaterialTheme.colorScheme.error)
-                TextButton(monitor::reconnect) { Text(stringResource(R.string.reconnect)) }
+                Note(now.error ?: stringResource(R.string.connection_lost), isError = true)
+                SideButton(R.string.reconnect, R.drawable.ic_refresh, onClick = monitor::reconnect)
             }
             else -> if (samples.isEmpty()) {
-                Row(Modifier, Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Row(Modifier, Arrangement.spacedBy(Space.gap), Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                     Text(stringResource(R.string.connecting, monitor.host.hostname))
                 }
@@ -80,18 +84,18 @@ private fun Numbers(now: Vitals, samples: List<Vitals>) {
 
     Tile(stringResource(R.string.processor), now.cpuPercent?.let(::percent)) {
         val line = samples.mapNotNull { it.cpuPercent }
-        if (now.cpuPercent == null) Note(if (measuring) waiting else silent) else Graph(100f, line to firstLine)
-        now.load?.let { Note(stringResource(R.string.load, it.one, it.five, it.fifteen)) }
+        if (now.cpuPercent == null) Hint(if (measuring) waiting else silent) else Graph(100f, line to firstLine)
+        now.load?.let { Hint(stringResource(R.string.load, it.one, it.five, it.fifteen)) }
     }
     val memory = now.memory
     Tile(stringResource(R.string.memory), memory?.let { percent(it.share * 100) }) {
         if (memory == null) {
-            Note(silent)
+            Hint(silent)
         } else {
             Graph(100f, samples.mapNotNull { s -> s.memory?.let { it.share * 100 } } to firstLine)
-            Note(stringResource(R.string.used_of, size(memory.used), size(memory.total)))
+            Hint(stringResource(R.string.used_of, size(memory.used), size(memory.total)))
             val swap = now.swap
-            Note(
+            Hint(
                 if (swap == null) stringResource(R.string.no_swap)
                 else stringResource(R.string.swap, size(swap.used), size(swap.total)),
             )
@@ -100,19 +104,19 @@ private fun Numbers(now: Vitals, samples: List<Vitals>) {
     val network = now.network
     Tile(stringResource(R.string.network), null) {
         if (network == null) {
-            Note(if (measuring) waiting else silent)
+            Hint(if (measuring) waiting else silent)
         } else {
             val received = samples.mapNotNull { it.network?.received?.toFloat() }
             val sent = samples.mapNotNull { it.network?.sent?.toFloat() }
             Graph(maxOf(received.max(), sent.max(), 1f), received to firstLine, sent to secondLine)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Space.page)) {
                 Rate(firstLine, stringResource(R.string.received, size(network.received)))
                 Rate(secondLine, stringResource(R.string.sent, size(network.sent)))
             }
         }
     }
     Tile(stringResource(R.string.disks), null) {
-        if (now.disks.isEmpty()) Note(silent)
+        if (now.disks.isEmpty()) Hint(silent)
         now.disks.forEach { Meter(it.mount, it.space.share, stringResource(R.string.used_of, size(it.space.used), size(it.space.total))) }
     }
     if (now.gpus.isNotEmpty()) {
@@ -128,39 +132,33 @@ private fun Numbers(now: Vitals, samples: List<Vitals>) {
     val (days, hours) = (minutes ?: 0) / 1440 to (minutes ?: 0) / 60 % 24
     val running = if (days > 0) stringResource(R.string.days_hours, days, hours)
     else stringResource(R.string.hours_minutes, hours, (minutes ?: 0) % 60)
-    Tile(stringResource(R.string.uptime), minutes?.let { running }) { if (minutes == null) Note(silent) }
+    Tile(stringResource(R.string.uptime), minutes?.let { running }) { if (minutes == null) Hint(silent) }
 }
 
-private val Space.share get() = if (total == 0uL) 0f else (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
+private val Usage.share get() = if (total == 0uL) 0f else (used.toDouble() / total.toDouble()).toFloat().coerceIn(0f, 1f)
 
 private fun percent(value: Float) = "%.0f %%".format(value)
 
 @Composable
-private fun Tile(name: String, headline: String?, content: @Composable ColumnScope.() -> Unit) = Card(Modifier.fillMaxWidth()) {
-    Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            headline?.let { Text(it, style = MaterialTheme.typography.headlineSmall) }
-        }
-        content()
+private fun Tile(name: String, headline: String?, content: @Composable ColumnScope.() -> Unit) = FormSection {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        headline?.let { Text(it, style = MaterialTheme.typography.headlineSmall) }
     }
+    content()
 }
-
-@Composable
-private fun Note(text: String) =
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
 
 @Composable
 private fun Rate(color: Color, text: String) = Row(Modifier, Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
     Box(Modifier.size(8.dp).background(color, CircleShape))
-    Note(text)
+    Hint(text)
 }
 
 @Composable
 private fun Meter(name: String, share: Float, note: String) = Column(Modifier, Arrangement.spacedBy(4.dp)) {
-    Row(Modifier, Arrangement.spacedBy(12.dp)) {
+    Row(Modifier, Arrangement.spacedBy(Space.gap)) {
         Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-        Note(note)
+        Hint(note)
     }
     LinearProgressIndicator({ share.coerceIn(0f, 1f) }, Modifier.fillMaxWidth(), color = firstLine, drawStopIndicator = {})
 }
