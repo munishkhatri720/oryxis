@@ -1,12 +1,13 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use oryxis_core::models::connection::{AuthMethod, Connection, ConnectionProtocol};
+use oryxis_core::models::connection::{AuthMethod, Connection};
 use oryxis_core::models::Group;
 use oryxis_core::os_brand;
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
 use crate::prompts::secret;
+use crate::protocol::{self, HostProtocol, MoshSettings, TelnetSettings};
 use crate::session::{self, CommandResult, SessionListener, TerminalSession};
 use crate::sync::Live;
 use crate::{dial, options, ConnectPrompts, HostOptions, MobileError, SyncListener};
@@ -41,12 +42,15 @@ pub struct Host {
     pub jump_hosts: Vec<String>,
     /// Its system, or the icon picked for it on a desktop.
     pub brand: Option<HostBrand>,
-    /// Whether this device can open it (SSH only, for now).
+    /// Whether this device can open it: not a serial line or a desktop.
     pub supported: bool,
     pub options: HostOptions,
     /// When a shell was last opened on it, in Unix seconds.
     #[uniffi(default = None)]
     pub last_used: Option<i64>,
+    pub protocol: HostProtocol,
+    pub mosh: MoshSettings,
+    pub telnet: TelnetSettings,
 }
 
 /// What a host is drawn with.
@@ -96,6 +100,14 @@ pub struct HostDraft {
     /// `None` keeps the stored password, an empty text removes it.
     #[uniffi(default = None)]
     pub proxy_password: Option<String>,
+    /// `None` keeps the host's own; a new one is reached over SSH.
+    #[uniffi(default = None)]
+    pub protocol: Option<HostProtocol>,
+    /// `None` keeps the settings that are there.
+    #[uniffi(default = None)]
+    pub mosh: Option<MoshSettings>,
+    #[uniffi(default = None)]
+    pub telnet: Option<TelnetSettings>,
 }
 
 /// One vault file. Safe to call from any thread; the calls that touch the
@@ -186,7 +198,10 @@ impl MobileVault {
                 last_used: c.last_used.map(|t| t.timestamp()),
                 id: c.id.to_string(),
                 has_password: with_password.contains(&c.id),
-                supported: c.protocol == ConnectionProtocol::Ssh,
+                supported: protocol::protocol_of(&c) != HostProtocol::Other,
+                protocol: protocol::protocol_of(&c),
+                mosh: protocol::mosh_of(&c),
+                telnet: protocol::telnet_of(&c),
                 auth: auth_of(&c.auth_method),
                 key_id: c.key_id.map(|id| id.to_string()),
                 identity_id: c.identity_id.map(|id| id.to_string()),
@@ -252,6 +267,8 @@ impl MobileVault {
         if let Some(options) = draft.options {
             options::apply(&mut conn, options)?;
         }
+        let chosen = draft.protocol.unwrap_or_else(|| protocol::protocol_of(&conn));
+        protocol::apply(&mut conn, chosen, draft.mosh, draft.telnet);
         conn.group_id = group_id(&store, draft.group.as_deref())?;
         // Or a refresh from the cloud it came from would undo the edit.
         conn.mark_customized_since(&before);
@@ -280,16 +297,16 @@ impl MobileVault {
         prompts: Arc<dyn ConnectPrompts>,
         listener: Arc<dyn SessionListener>,
     ) -> Result<Arc<TerminalSession>, MobileError> {
-        let plan = {
+        let way = {
             let store = self.unlocked()?;
             let id = parse_id(&host_id)?;
-            let plan = dial::plan(&store, id)?;
+            let way = dial::way(&store, id)?;
             if let Err(e) = store.mark_connection_used(&id, chrono::Utc::now()) {
                 tracing::warn!("could not note the host as used: {e}");
             }
-            plan
+            way
         };
-        session::open(plan, self.shared_store(), cols, rows, prompts, listener).await
+        session::open(way, self.shared_store(), cols, rows, prompts, listener).await
     }
 
     /// Run one command on a host and return what it printed.

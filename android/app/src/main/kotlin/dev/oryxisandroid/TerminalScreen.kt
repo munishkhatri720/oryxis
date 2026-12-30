@@ -131,6 +131,7 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
                     // Clipped: the view fills its background, and would fill all of it.
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp).clipToBounds(),
                 )
+                QuietNotice(tab)
                 when (val now = status) {
                     Tab.Status.Connecting -> Panel {
                         Row(
@@ -202,8 +203,9 @@ private fun Bar(tab: Tab, ui: UiState, model: AppModel, onSnippets: () -> Unit) 
         }
         IconButton(onSnippets) { Glyph(R.drawable.ic_snippet, stringResource(R.string.snippets)) }
         MoreMenu(
-            listOf(
-                MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(tab.host) },
+            listOfNotNull(
+                MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(tab.host) }
+                    .takeIf { tab.host.protocol.overSsh },
                 MenuEntry(R.string.terminal_look, R.drawable.ic_appearance) { model.show(Page.TerminalLook) },
                 MenuEntry(R.string.new_shell, R.drawable.ic_add) { model.connect(tab.host) },
                 MenuEntry(R.string.close, R.drawable.ic_close) { model.close(tab) },

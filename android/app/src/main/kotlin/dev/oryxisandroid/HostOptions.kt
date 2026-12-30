@@ -107,8 +107,9 @@ class OptionsForm(host: Host?, copyOf: Host?) {
 @Composable
 fun rememberOptions(host: Host?, copyOf: Host?) = remember { OptionsForm(host, copyOf) }
 
+/** The rest is about SSH, and left out without [overSsh]. */
 @Composable
-fun MoreOptions(form: OptionsForm, ui: UiState) {
+fun MoreOptions(form: OptionsForm, ui: UiState, overSsh: Boolean) {
     Part(R.string.labels)
     Field(stringResource(R.string.tags), form.tags, help = stringResource(R.string.tags_text)) { form.tags = it }
     OutlinedTextField(
@@ -124,6 +125,7 @@ fun MoreOptions(form: OptionsForm, ui: UiState) {
         stringResource(R.string.colors_as_others),
     ) { form.theme = it }
 
+    if (!overSsh) return
     Part(R.string.start_of_shell)
     val snippets = ui.library.snippets
     if (snippets.isNotEmpty() || form.snippet != null) {

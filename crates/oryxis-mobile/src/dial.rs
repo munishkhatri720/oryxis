@@ -10,9 +10,11 @@ use std::time::Duration;
 use oryxis_core::models::connection::{AuthMethod, Connection, ConnectionProtocol, ProxyType};
 use oryxis_core::models::{Group, Identity, SshKey};
 use oryxis_ssh::{known_host_status, ConnectionResolver, KeyMaterial, SshEngine};
+use oryxis_telnet::{TelnetConfig, TelnetTls};
 use oryxis_vault::VaultStore;
 use uuid::Uuid;
 
+use crate::protocol::{protocol_of, HostProtocol};
 use crate::terminal::Palette;
 use crate::{appearance, MobileError};
 
@@ -60,27 +62,73 @@ impl DialPlan {
     }
 }
 
+/// How a host's shell is reached.
+pub(crate) enum Way {
+    /// Also a Mosh host's, up to its handover.
+    Ssh(Box<DialPlan>),
+    /// With the host's own colours, or its group's.
+    Telnet(Box<TelnetConfig>, Option<Palette>),
+}
+
+pub(crate) fn way(vault: &VaultStore, id: Uuid) -> Result<Way, MobileError> {
+    let mut conn = find(&vault.list_connections()?, id)?;
+    match protocol_of(&conn) {
+        HostProtocol::Ssh | HostProtocol::Mosh => Ok(Way::Ssh(Box::new(plan(vault, id)?))),
+        HostProtocol::Telnet => {
+            let rows = Rows::read(vault)?;
+            vault.apply_effective(&mut conn, &rows.groups, &rows.identities);
+            let password = credentials(vault, &conn, &rows)?.password;
+            let tls = conn.telnet.filter(|t| t.tls).map(|t| TelnetTls { insecure: t.tls_insecure });
+            let usual = TelnetConfig::default();
+            let palette = palette(vault, &conn)?;
+            let config = TelnetConfig {
+                host: conn.hostname,
+                port: conn.port,
+                username: conn.username.filter(|u| !u.trim().is_empty()),
+                password: password.filter(|p| !p.is_empty()),
+                term: conn.terminal_type.filter(|t| !t.trim().is_empty()).unwrap_or(usual.term.clone()),
+                encoding: conn.encoding,
+                address_family: conn.address_family,
+                tls,
+                ..usual
+            };
+            Ok(Way::Telnet(Box::new(config), palette))
+        }
+        HostProtocol::Other => Err(MobileError::Invalid("This host cannot be opened on this device".into())),
+    }
+}
+
+fn palette(vault: &VaultStore, conn: &Connection) -> Result<Option<Palette>, MobileError> {
+    match &conn.terminal_theme {
+        Some(name) => appearance::find(vault, name),
+        None => Ok(None),
+    }
+}
+
+fn find(all: &[Connection], id: Uuid) -> Result<Connection, MobileError> {
+    all.iter().find(|c| c.id == id).cloned().ok_or_else(|| MobileError::NotFound("host".into()))
+}
+
 struct Rows {
     groups: Vec<Group>,
     identities: Vec<Identity>,
     keys: Vec<SshKey>,
 }
 
+impl Rows {
+    fn read(vault: &VaultStore) -> Result<Self, MobileError> {
+        Ok(Self { groups: vault.list_groups()?, identities: vault.list_identities()?, keys: vault.list_keys()? })
+    }
+}
+
+/// Over SSH, for a shell, a command, files or a port forward.
 pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError> {
     let all = vault.list_connections()?;
-    let mut conn = all
-        .iter()
-        .find(|c| c.id == id)
-        .cloned()
-        .ok_or_else(|| MobileError::NotFound("host".into()))?;
+    let mut conn = find(&all, id)?;
     if conn.protocol != ConnectionProtocol::Ssh {
-        return Err(MobileError::Invalid("Only SSH hosts can be opened on this device".into()));
+        return Err(MobileError::Invalid("This takes a host that is reached over SSH".into()));
     }
-    let rows = Rows {
-        groups: vault.list_groups()?,
-        identities: vault.list_identities()?,
-        keys: vault.list_keys()?,
-    };
+    let rows = Rows::read(vault)?;
     let startup = startup(vault, &conn, &rows)?;
     vault.apply_effective(&mut conn, &rows.groups, &rows.identities);
     let credentials = credentials(vault, &conn, &rows)?;
@@ -127,10 +175,7 @@ pub(crate) fn plan(vault: &VaultStore, id: Uuid) -> Result<DialPlan, MobileError
             conn.macs.clone(),
             conn.host_key_algorithms.clone(),
         );
-    let palette = match &conn.terminal_theme {
-        Some(name) => appearance::find(vault, name)?,
-        None => None,
-    };
+    let palette = palette(vault, &conn)?;
     Ok(DialPlan { conn, engine, credentials, resolver, startup, palette })
 }
 
@@ -153,6 +198,10 @@ fn startup(vault: &VaultStore, conn: &Connection, rows: &Rows) -> Result<Option<
         },
         None => conn.initial_command.clone(),
     };
+    // Mosh can run something instead of a shell, which is not to be typed at.
+    if conn.mosh.as_ref().is_some_and(|m| m.is_enabled() && !m.command.trim().is_empty()) {
+        return Ok(None);
+    }
     let startup = startup.filter(|c| !c.trim().is_empty());
     // It is meant for the shell that the script gets to, not for whatever
     // asks the script's questions.

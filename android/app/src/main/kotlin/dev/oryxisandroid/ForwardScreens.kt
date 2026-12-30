@@ -63,7 +63,7 @@ private fun ForwardRow(rule: Forward, shape: Shape, ui: UiState, model: AppModel
                 on,
                 { if (it) model.start(rule) else model.stop(rule) },
                 Modifier.padding(horizontal = Space.small).semantics { contentDescription = rule.label },
-                enabled = on || host?.supported == true,
+                enabled = on || host?.protocol?.overSsh == true,
             )
         },
     ) {
@@ -85,7 +85,7 @@ private fun ForwardRow(rule: Forward, shape: Shape, ui: UiState, model: AppModel
 
 @Composable
 fun EditForward(rule: Forward?, ui: UiState, model: AppModel, onBack: () -> Unit) {
-    val hosts = ui.library.hosts.filter { it.supported }
+    val hosts = ui.library.hosts.filter { it.protocol.overSsh }
     var label by remember { mutableStateOf(rule?.label.orEmpty()) }
     var direction by remember { mutableStateOf(rule?.direction ?: ForwardDirection.LOCAL) }
     var host by remember { mutableStateOf(rule?.hostId ?: hosts.singleOrNull()?.id) }

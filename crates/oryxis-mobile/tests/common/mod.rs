@@ -4,6 +4,7 @@
 pub mod github;
 pub mod phone;
 pub mod service;
+pub mod view;
 
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -101,6 +102,9 @@ pub fn host(hostname: &str, port: u16) -> HostDraft {
         jump_hosts: Vec::new(),
         options: None,
         proxy_password: None,
+        protocol: None,
+        mosh: None,
+        telnet: None,
     }
 }
 
