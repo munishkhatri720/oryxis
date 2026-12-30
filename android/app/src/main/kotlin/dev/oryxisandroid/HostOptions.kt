@@ -49,7 +49,7 @@ import uniffi.oryxis_mobile.SavedProxy
 
 private val none = HostOptions(
     startupCommand = null, startupSnippet = null, environment = emptyList(), agentForwarding = false, keepalive = null,
-    savedProxy = null, proxy = null, tags = emptyList(), notes = null, color = null,
+    savedProxy = null, proxy = null, tags = emptyList(), notes = null, color = null, terminalTheme = null,
 )
 
 /** The least used half of a host, while it is edited. */
@@ -78,6 +78,7 @@ class OptionsForm(host: Host?, copyOf: Host?) {
     var tags by mutableStateOf(tagText)
     var notes by mutableStateOf(from.notes.orEmpty())
     var color by mutableStateOf(from.color)
+    var theme by mutableStateOf(from.terminalTheme)
 
     private val port get() = proxyPort.toUShortOrNull()?.takeIf { it > 0u }
     private val typesProxy get() = savedProxy == null && proxy != null && proxy != ProxyKind.COMMAND
@@ -99,6 +100,7 @@ class OptionsForm(host: Host?, copyOf: Host?) {
         tags = if (tags == tagText) from.tags else tags.split(','),
         notes = notes,
         color = color,
+        terminalTheme = theme,
     )
 }
 
@@ -115,6 +117,12 @@ fun MoreOptions(form: OptionsForm, ui: UiState) {
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
     )
     Colors(form.color) { form.color = it }
+
+    Part(R.string.terminal_look)
+    Choice(
+        stringResource(R.string.colors), form.theme, ui.library.themes.map { it.name }, { it },
+        stringResource(R.string.colors_as_others),
+    ) { form.theme = it }
 
     Part(R.string.start_of_shell)
     val snippets = ui.library.snippets

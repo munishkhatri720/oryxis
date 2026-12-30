@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -76,6 +77,7 @@ import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KeyModifiers
 import uniffi.oryxis_mobile.MobileVault
 import uniffi.oryxis_mobile.RemoteFile
+import uniffi.oryxis_mobile.ScreenCursorShape
 import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.TerminalKey
 
@@ -794,7 +796,7 @@ class AppTest {
         val options = HostOptions(
             startupCommand = "echo started-\$((1+1))", startupSnippet = null,
             environment = listOf(EnvironmentVariable("LANG", "C.UTF-8")), agentForwarding = false, keepalive = 45u,
-            savedProxy = null, proxy = null, tags = listOf("web, public", "prod"), notes = "In the basement", color = 0x123456u,
+            savedProxy = null, proxy = null, tags = listOf("web, public", "prod"), notes = "In the basement", color = 0x123456u, terminalTheme = "Nord",
         )
         fun save(name: String, options: HostOptions, id: String? = null) {
             app.runOnUiThread {
@@ -849,6 +851,94 @@ class AppTest {
         app.onNodeWithContentDescription("Clear the search").performClick()
         app.onNodeWithText("Recent").assertExists()
         picture("24-recent")
+    }
+
+    private fun openShell(): Tab {
+        tap("Test box")
+        app.waitForIdle()
+        waitFor("the shell or a question") {
+            model.ui.value.question != null || model.ui.value.current?.status?.value == Tab.Status.Open
+        }
+        if (model.ui.value.question != null) tap("Trust")
+        val tab = model.ui.value.current!!
+        waitFor("the shell") { tab.status.value == Tab.Status.Open }
+        return tab
+    }
+
+    @Test
+    fun aShellWearsTheChosenColours() = withHost {
+        val tab = openShell()
+        tab.text("PS1='$ '; clear; printf '\\e[31mred \\e[32mgreen \\e[34mblue\\e[0m\\n'\n")
+        waitFor("the text") { "\nred green blue" in "\n" + screenText() }
+        val before = tab.session.value!!.frame()
+        more("Terminal")
+        picture("25-look")
+        app.onNodeWithText("GitHub Light").performScrollTo().performClick()
+        app.onNodeWithText("Bar").performScrollTo().performClick()
+        repeat(4) { app.onNodeWithContentDescription("Larger text").performScrollTo().performClick() }
+        app.waitForIdle()
+        assertEquals(17f, model.settings.textSize.value)
+        picture("25-look-chosen")
+        goBack()
+        // Larger letters are fewer.
+        waitFor("the size") { tab.session.value!!.frame().cols < before.cols }
+        waitFor("the light screen") { tab.ground.value == 0xFFFFFFFF.toInt() }
+        assertTrue(WindowCompat.getInsetsController(app.activity.window, app.activity.window.decorView).isAppearanceLightStatusBars)
+        assertEquals(ScreenCursorShape.BAR, tab.session.value!!.frame().cursor!!.shape)
+        picture("25-shell")
+    }
+
+    @Test
+    fun aSnippetIsFilledInAndRunOnSeveralShells() = withHost {
+        app.runOnUiThread { model.save(SnippetDraft(null, "Greet", "echo {word:hello}-$((40+2)) {name}")) }
+        waitFor("the snippet") { model.ui.value.library.snippets.size == 1 && !model.ui.value.busy }
+        val one = openShell()
+        goBack()
+        val two = openShell()
+        app.onNodeWithContentDescription("Snippets").performClick()
+        app.waitForIdle()
+        tap("Greet")
+        waitFor("the form") { model.ui.value.page is Page.RunSnippet }
+        type("name", "everyone")
+        // The shell in front is chosen, and the other one is not.
+        app.onNodeWithText("echo hello-$((40+2)) everyone").assertExists()
+        app.onNodeWithText("Insert without running it").assertExists()
+        app.onAllNodesWithText("Test box").onFirst().performScrollTo().performClick()
+        app.onNodeWithText("Insert without running it").assertDoesNotExist()
+        picture("26-run")
+        tap("Run")
+        app.onNodeWithText("Run on 2 shells?").assertExists()
+        assertTrue("hello" !in screenText())
+        picture("26-question")
+        tap("Run")
+        for (tab in listOf(one, two)) {
+            app.runOnUiThread { model.show(tab) }
+            waitFor("the greeting") { "\nhello-42 everyone" in screenText() }
+        }
+    }
+
+    @Test
+    fun hostsComeFromAnSshConfig() {
+        createVaultWithoutBackup()
+        more("Settings")
+        app.onNodeWithText("Import from an SSH config").performScrollTo().performClick()
+        val file = Uri.parse("content://test/config")
+        val text = "Host *\n User nobody\nHost bastion\n HostName bastion.example.org\n User admin\n Port 2222\n" +
+            " IdentityFile ~/.ssh/work\nHost inner\n HostName 10.0.0.5\n ProxyJump bastion\n" +
+            "Host tunnel\n ProxyCommand cloudflared access ssh --hostname %h\n"
+        shadowOf(app.activity.contentResolver).registerInputStreamSupplier(file) { text.byteInputStream() }
+        app.onNodeWithText("Choose a file").performClick()
+        val asked = shadowOf(app.activity).nextStartedActivityForResult
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, asked.intent.action)
+        app.runOnUiThread { shadowOf(app.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(file)) }
+        waitFor("the list") { app.onAllNodesWithText("bastion").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(model.ui.value.library.hosts.isEmpty())
+        picture("27-config")
+        tap("Import 2 hosts")
+        waitFor("the hosts") { model.ui.value.library.hosts.size == 2 && model.ui.value.page == null }
+        val (bastion, inner) = model.ui.value.library.hosts
+        assertEquals("admin@bastion.example.org:2222", address(bastion))
+        assertEquals(listOf(bastion.id), inner.jumpHosts)
     }
 
     @Test

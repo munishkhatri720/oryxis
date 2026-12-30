@@ -37,6 +37,7 @@ import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.BackupService
 import uniffi.oryxis_mobile.BackupStatus
 import uniffi.oryxis_mobile.BrowserSignIn
+import uniffi.oryxis_mobile.ConfigHost
 import uniffi.oryxis_mobile.ConnectPrompts
 import uniffi.oryxis_mobile.Forward
 import uniffi.oryxis_mobile.ForwardDraft
@@ -61,7 +62,10 @@ import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.SyncListener
 import uniffi.oryxis_mobile.SyncSettings
 import uniffi.oryxis_mobile.SyncStatus
+import uniffi.oryxis_mobile.TerminalColors
+import uniffi.oryxis_mobile.TerminalKey
 import uniffi.oryxis_mobile.isPairingLink
+import uniffi.oryxis_mobile.standardTerminalColors
 
 enum class Phase { Loading, Create, Locked, Open }
 
@@ -74,6 +78,9 @@ sealed interface Page {
     data class EditForward(val rule: Forward?) : Page
     data class Files(val browser: Browser) : Page
     data class Monitor(val monitor: dev.oryxisandroid.Monitor) : Page
+    data class RunSnippet(val snippet: Snippet) : Page
+    data object TerminalLook : Page
+    data object SshConfig : Page
     data object GenerateKey : Page
     data object ImportKey : Page
     data object Servers : Page
@@ -107,6 +114,7 @@ data class Library(
     val servers: List<KnownServer> = emptyList(),
     val forwards: List<Forward> = emptyList(),
     val proxies: List<SavedProxy> = emptyList(),
+    val themes: List<TerminalColors> = emptyList(),
 )
 
 /** Where the vault is kept besides this phone. */
@@ -338,13 +346,47 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private fun refresh() {
         val library = Library(
             vault.hosts(), vault.groups(), vault.keys(), vault.identities(), vault.snippets(), vault.knownServers(),
-            vault.forwards(), vault.proxies(),
+            vault.forwards(), vault.proxies(), vault.terminalThemes(),
         )
         state.update { it.copy(library = library) }
+        dress()
         // Deleted here or on another device: nothing would be left to turn it off with.
         val rules = library.forwards.map { it.id }
         state.value.forwards.forEach { (id, run) -> if (id !in rules) run.stop() }
     }
+
+    /** Kept while the vault is locked: shells go on, and colours are no secret. */
+    @Volatile
+    private var colors = standardTerminalColors()
+
+    /** Give every shell the look that is chosen in the settings. */
+    fun dress() {
+        val library = state.value.library
+        // Only a vault that was read can say that a theme is gone.
+        if (library.themes.isNotEmpty()) {
+            colors = library.themes.find { it.name == settings.terminalTheme.value } ?: standardTerminalColors()
+        }
+        state.value.tabs.forEach { it.session.value?.setLook(colors, settings.cursor.value) }
+    }
+
+    /** Type a command into [shells], and with [run] press Enter. */
+    fun send(command: String, shells: List<Tab>, run: Boolean) {
+        shells.forEach { tab ->
+            tab.paste(command)
+            if (run) tab.key(TerminalKey.Enter)
+        }
+        state.update { it.copy(page = null, current = shells.singleOrNull() ?: it.current) }
+    }
+
+    fun readSshConfig(file: Uri, onRead: (String, List<ConfigHost>) -> Unit) = work {
+        val text = readFile(app, file, limit = 1024 * 1024)?.decodeToString()
+            ?: throw MobileException.Vault(app.getString(R.string.file_not_read))
+        val hosts = vault.readSshConfig(text)
+        withContext(Dispatchers.Main) { onRead(text, hosts) }
+    }
+
+    fun importSshConfig(text: String, chosen: List<Int>, key: String?) =
+        edit { vault.importSshConfig(text, chosen.map { it.toUInt() }, key) }
 
     // Backup and sync.
 
@@ -638,6 +680,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
             try {
                 // The view asks for its real size once it is drawn.
                 val session = withContext(Dispatchers.Default) { vault.connect(host.id, 80u, 24u, this@AppModel, tab) }
+                session.setLook(colors, settings.cursor.value)
                 tab.opened(session)
                 // The host is the last one used now.
                 changed(true)

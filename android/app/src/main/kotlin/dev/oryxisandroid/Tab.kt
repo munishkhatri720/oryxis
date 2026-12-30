@@ -29,6 +29,9 @@ class Tab(val host: Host, private val onRecognized: () -> Unit, private val onCo
     /** The shell and its screen; the screen can still be read once it ended. */
     val session: StateFlow<TerminalSession?> = shell.asStateFlow()
 
+    /** The background of its screen, for what is around it. */
+    val ground = MutableStateFlow(0xFF0E1211.toInt())
+
     /** Receives when there is a new screen to read. */
     val changed = Channel<Unit>(Channel.CONFLATED)
 

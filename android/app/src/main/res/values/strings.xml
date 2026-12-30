@@ -445,4 +445,40 @@
     <string name="proxy_username">Proxy username</string>
     <string name="proxy_password">Proxy password</string>
     <string name="proxy_password_text">The proxy gets it unencrypted, so the network on the way to it can read it.</string>
+    <string name="terminal_look">Terminal</string>
+    <string name="standard_colors">Oryxis Mobile</string>
+    <string name="text_size">Text size</string>
+    <string name="smaller">Smaller text</string>
+    <string name="larger">Larger text</string>
+    <string name="pinch">In a shell, two fingers change it too.</string>
+    <string name="cursor">Cursor</string>
+    <string name="cursor_block">Block</string>
+    <string name="cursor_underline">Line below</string>
+    <string name="cursor_bar">Bar</string>
+    <string name="colors">Colours</string>
+    <string name="colors_text">For every shell. A host can have its own, under Advanced where you edit it.</string>
+    <string name="colors_as_others">As in the settings, or its group</string>
+    <string name="run_snippet">Run a snippet</string>
+    <string name="fill_in">Fill in</string>
+    <string name="no_open_shell">No shell is open.</string>
+    <string name="only_insert">Insert without running it</string>
+    <plurals name="run_on_shells">
+        <item quantity="one">Run on %1$d shell?</item>
+        <item quantity="other">Run on %1$d shells?</item>
+    </plurals>
+    <string name="tap_for_several">Tap a snippet to run it in several shells.</string>
+    <string name="variables_text">{name} or {name:value} is asked for each time you run it. The part after the colon is what it starts with.</string>
+    <string name="ssh_config">Import from an SSH config</string>
+    <string name="ssh_config_summary">The hosts of a computer\'s ~/.ssh/config</string>
+    <string name="ssh_config_text">Copy the file ~/.ssh/config from your computer to this phone, then choose it here. Nothing is saved before you say so.</string>
+    <string name="ssh_config_empty">There are no hosts in this file. Patterns such as Host * are left out.</string>
+    <string name="through">Through %1$s</string>
+    <string name="already_here">You have this host already</string>
+    <string name="needs_program">Uses a program of the computer as a proxy, so this phone cannot connect to it</string>
+    <string name="keys_stay_behind">The file names keys, but does not hold them. Choose the key to use for these hosts, or import yours under Keys and identities first.</string>
+    <string name="ask_for_password">None, ask for a password</string>
+    <plurals name="import_hosts">
+        <item quantity="one">Import %1$d host</item>
+        <item quantity="other">Import %1$d hosts</item>
+    </plurals>
 </resources>

@@ -43,13 +43,22 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
     Column(Modifier.widthIn(max = Space.widest).padding(horizontal = Space.page).padding(bottom = Space.page)) {
         Part(R.string.part_security) { Security(ui, model) }
         Part(R.string.part_backup) { BackupAndSync(ui, model) }
-        Part(R.string.part_appearance) { Look(model.settings) }
+        Part(R.string.part_appearance) {
+            Look(model.settings)
+            val theme by model.settings.terminalTheme.collectAsStateWithLifecycle()
+            Entry(R.string.terminal_look, theme.ifEmpty { stringResource(R.string.standard_colors) }, R.drawable.ic_terminal) {
+                model.show(Page.TerminalLook)
+            }
+        }
         Part(R.string.part_data) {
             Entry(R.string.export_file, stringResource(R.string.export_summary), R.drawable.ic_upload) {
                 model.show(Page.ExportFile)
             }
             Entry(R.string.import_file, stringResource(R.string.import_summary), R.drawable.ic_download) {
                 model.show(Page.ImportFile)
+            }
+            Entry(R.string.ssh_config, stringResource(R.string.ssh_config_summary), R.drawable.ic_server) {
+                model.show(Page.SshConfig)
             }
         }
         Part(R.string.about) {
