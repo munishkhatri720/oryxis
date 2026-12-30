@@ -1,5 +1,6 @@
 package dev.oryxisandroid
 
+import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -8,6 +9,7 @@ import android.net.wifi.WifiManager
 import android.os.PersistableBundle
 import android.os.PowerManager
 import android.os.SystemClock
+import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
@@ -194,7 +196,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     val ui: StateFlow<UiState> = state.asStateFlow()
 
     val settings = Settings(app)
-    val biometrics = BiometricUnlock(app)
+    val screenLock = ScreenLock(app)
 
     /** `null` while the addresses of servers may be seen. */
     fun streamer(): Streamer? =
@@ -298,21 +300,88 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     // The vault.
 
-    fun create(password: String) = work {
-        vault.create(password)
+    /** Sealed for a vault that is not there yet: a restore that failed is
+     *  tried again without another scan. */
+    private var prepared: String? = null
+
+    /** Make what a new vault opens with, and have the phone's lock keep it.
+     *  Before the vault is there: one that nothing opens would be lost. */
+    private suspend fun prepare(activity: Activity): String? = withContext(Dispatchers.Main) {
+        prepared?.let { return@withContext it }
+        val secret = ScreenLock.newSecret()
+        if (!screenLock.keep(activity, secret)) return@withContext null
+        settings.setTypedPassword(false)
+        secret.also { prepared = it }
+    }
+
+    fun create(activity: Activity) = work {
+        val secret = prepare(activity) ?: return@work
+        vault.create(secret)
+        prepared = null
         // The phone is the only copy until there is a backup.
         opened(Page.Backup)
     }
 
-    /** [saved]: the password is what the biometric unlock keeps. */
-    fun unlock(password: String, saved: Boolean) = work {
+    /** What came of the last try to open it with the phone's lock. */
+    private val opening = MutableStateFlow<ScreenLock.Opened?>(null)
+    val lastOpening = opening.asStateFlow()
+
+    /** The system's question is on the screen, or behind another app. */
+    var isAsking = false
+        private set
+
+    fun unlock(activity: Activity) = work {
+        val opened = withContext(Dispatchers.Main) {
+            isAsking = true
+            try {
+                screenLock.open(activity)
+            } finally {
+                isAsking = false
+            }
+        }
+        opening.value = opened
+        if (opened !is ScreenLock.Opened.Secret) return@work
+        opening.value = null
         try {
-            vault.unlock(password)
+            vault.unlock(opened.secret)
         } catch (e: MobileException.WrongPassword) {
-            if (saved) biometrics.turnOff()
+            // Mistyped when it was sealed: the person knows the right one.
+            if (settings.typedPassword.value) withContext(Dispatchers.Main) { screenLock.forget() }
             throw e
         }
         opened()
+    }
+
+    /** The way into a vault from before the phone's lock was all there is.
+     *  From then on that lock opens it. */
+    fun unlock(activity: Activity, password: String) = work {
+        vault.unlock(password)
+        val keep = !screenLock.isKept.value || opening.value == ScreenLock.Opened.Lost
+        if (keep && screenLock.isAvailable()) withContext(Dispatchers.Main) { screenLock.keep(activity, password) }
+        opening.value = null
+        opened()
+    }
+
+    /** Delete a vault that cannot be opened any more, for a new one or the
+     *  one from the backup. */
+    fun startOver(restoring: Boolean) = work {
+        withContext(Dispatchers.Main) { disconnectAll() }
+        vault.lock()
+        vault.close()
+        val file = app.filesDir.resolve("vault.db")
+        // The journal first: left alone, it would be taken for the new one's.
+        listOf("-wal", "-shm", "-journal", "").forEach { File(file.path + it).delete() }
+        withContext(Dispatchers.Main) { screenLock.forget() }
+        prepared = null
+        opening.value = null
+        settings.toldOfBackup(at = 0)
+        vault = MobileVault.open(file.path)
+        state.update {
+            it.copy(
+                phase = Phase.Create, page = if (restoring) Page.Restore else null, tabs = emptyList(), current = null,
+                browsers = emptyList(), forwards = emptyMap(), desktops = emptyList(), storages = emptyList(),
+            )
+        }
     }
 
     /** Whether the lock screen asks for a scan by itself: not right after
@@ -657,13 +726,18 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         state.update { it.copy(page = Page.Recovery, account = null) }
     }
 
-    fun restore(account: BackupAccount, folder: String, passphrase: String, password: String) = work {
+    fun restore(activity: Activity, account: BackupAccount, folder: String, passphrase: String) = work {
+        val secret = prepare(activity) ?: return@work
         try {
-            vault.restore(account, folder, passphrase, password)
+            vault.restore(account, folder, passphrase, secret)
+            prepared = null
         } catch (e: MobileException) {
             // It stopped between creating the vault and filling it: the
             // rest of the way is connecting the backup.
-            if (vault.isInitialized() && !vault.isLocked()) opened(Page.Backup)
+            if (vault.isInitialized() && !vault.isLocked()) {
+                prepared = null
+                opened(Page.Backup)
+            }
             throw e
         }
         opened()

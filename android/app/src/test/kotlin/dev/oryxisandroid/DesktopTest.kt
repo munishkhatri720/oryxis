@@ -179,7 +179,7 @@ class DesktopTest {
 
     private fun aVault() {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
-        app.runOnUiThread { model.create("correct horse") }
+        app.runOnUiThread { model.createForTest(app.activity) }
         waitFor("the open vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
         app.runOnUiThread { model.show(null as Page?) }
         app.waitForIdle()
@@ -241,7 +241,7 @@ class DesktopTest {
         app.waitForIdle()
         assertEquals(null, desktopView())
         assertEquals(1, runBlocking { model.live.first().connections })
-        app.runOnUiThread { model.unlock("correct horse", saved = false) }
+        app.runOnUiThread { model.unlock(app.activity) }
         waitFor("the picture again") { shows(10, 80, 120) }
 
         app.runOnUiThread { model.show(null as Page?) }

@@ -87,18 +87,10 @@ private fun Part(@StringRes title: Int, rows: @Composable () -> Unit) {
 
 @Composable
 private fun Security(ui: UiState, model: AppModel) {
-    val isOn by model.biometrics.isOn.collectAsStateWithLifecycle()
-    val available = remember { model.biometrics.isAvailable() }
-    // Turning it on needs the password, which only unlocking asks for.
-    SwitchEntry(
-        R.string.biometric_unlock,
-        when {
-            isOn -> R.string.biometric_on
-            available -> R.string.biometric_off
-            else -> R.string.biometric_missing
-        },
-        R.drawable.ic_fingerprint, isOn, enabled = isOn,
-    ) { if (!it) model.biometrics.turnOff() }
+    val kept by model.screenLock.isKept.collectAsStateWithLifecycle()
+    ItemRow(stringResource(R.string.screen_lock), icon = { IconTile(R.drawable.ic_fingerprint) }) {
+        Text(stringResource(if (kept) R.string.screen_lock_on else R.string.screen_lock_missing))
+    }
 
     val minutes by model.settings.lockAfterMinutes.collectAsStateWithLifecycle()
     val now = stringResource(R.string.lock_now)

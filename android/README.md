@@ -6,8 +6,8 @@ through `crates/oryxis-mobile` (UniFFI). Not an official Oryxis release.
 
 **State:** hosts with groups, search, jump hosts, keys, identities and
 snippets; a terminal with tabs, an extra key row, selection and pinch zoom;
-shells that stay open in the background; unlock by fingerprint, face or phone PIN and
-automatic locking; a dark and a light theme; an encrypted backup in a private GitHub repository, Google
+shells that stay open in the background; no password of its own: it opens with the
+fingerprint, face or PIN of the phone, and locks by itself; a dark and a light theme; an encrypted backup in a private GitHub repository, Google
 Drive, OneDrive or Dropbox, with restore on a new phone and a recovery sheet; sync with other devices, over the
 local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
@@ -42,8 +42,25 @@ change over:
 4. Restore the backup on the first screen, or create a vault and import the
    file.
 
-App settings, the fingerprint unlock and paired devices have to be set up
-again.
+App settings and paired devices have to be set up again.
+
+## The lock
+
+The app has no password. A new vault gets a random secret of 256 bits, which a
+key in the phone's secure hardware seals: it opens only after a fingerprint, a
+face that the phone counts as secure, or the phone's PIN, pattern or password.
+So the phone needs a screen lock, and whoever can unlock the phone can open the
+app.
+
+**Set up the backup.** Only this phone can open its vault. When the phone is
+lost, broken or reset, or its screen lock is removed, the vault is gone for
+good, and only a backup brings it back. The app says so when a vault is made
+and once a week for as long as there is no backup. The passphrase of the backup
+stays, since another phone does not have this phone's key.
+
+A vault from before version 0.10 keeps its password as a way out. Where the
+screen lock did not open it yet, the app asks for that password one last time;
+after that only when the screen lock is gone, or behind *Cannot unlock?*.
 
 ## Remote desktops
 

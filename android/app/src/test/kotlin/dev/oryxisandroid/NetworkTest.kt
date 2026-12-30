@@ -132,7 +132,7 @@ class NetworkTest {
 
     private fun createVault() {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
-        app.runOnUiThread { model.create("correct horse") }
+        app.runOnUiThread { model.createForTest(app.activity) }
         waitFor("the open vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
         app.runOnUiThread { model.show(null as Page?) }
         app.waitForIdle()
@@ -233,7 +233,7 @@ class NetworkTest {
         app.waitForIdle()
         assertNull(model.ui.value.page)
         assertEquals(1, home.resolve(".oryxis-shares").list()!!.size)
-        app.runOnUiThread { model.unlock("correct horse", saved = false) }
+        app.runOnUiThread { model.unlock(app.activity) }
         waitFor("its end") { home.resolve(".oryxis-shares").list()!!.isEmpty() }
         waitFor("no notice") { notices().isEmpty() }
         assertTrue(model.ui.value.page is Page.Share)

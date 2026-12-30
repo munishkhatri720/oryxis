@@ -86,3 +86,12 @@ jobs:
             ./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest || result=1;
             adb logcat -d | grep -E 'rustls|TestRunner: Caused' | tail -20;
             exit $result
+      # The oldest one there is, whose key store knows less.
+      - name: Test on Android 10
+        if: success() || failure()
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: 29
+          arch: x86_64
+          working-directory: android
+          script: ./gradlew connectedDebugAndroidTest

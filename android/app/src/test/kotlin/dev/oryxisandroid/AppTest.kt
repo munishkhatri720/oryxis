@@ -1,5 +1,8 @@
 package dev.oryxisandroid
 
+import androidx.compose.ui.test.assertIsNotEnabled
+import org.junit.Assert.assertFalse
+import android.app.admin.DevicePolicyManager
 import java.io.FileOutputStream
 import org.junit.Assert.assertNotEquals
 import uniffi.oryxis_mobile.HostBrand
@@ -187,8 +190,7 @@ class AppTest {
 
     private fun createVault() {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
-        type("New password", "correct horse")
-        type("Repeat the password", "correct horse")
+        withPhone()
         picture("1-create")
         tap("Create")
         waitFor("the open vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
@@ -196,11 +198,30 @@ class AppTest {
         assertEquals(Page.Backup, model.ui.value.page)
     }
 
+    private lateinit var phone: OpenPhone
+
+    /** The app on a phone with a lock, once it is there. */
+    private fun withPhone(hasLock: Boolean = true) {
+        phone = OpenPhone()
+        phone.hasLock = hasLock
+        model.screenLock.key = phone
+        // Asked again on the way back from the system's settings.
+        app.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        app.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        app.waitForIdle()
+    }
+
     private fun createVaultWithoutBackup() {
         createVault()
         picture("1-backup")
         app.onNodeWithText("Later").performScrollTo().performClick()
         waitFor("the hosts") { model.ui.value.page == null }
+        // Said once, and not again for a week.
+        app.onNodeWithText("You can lose everything").assertExists()
+        picture("1-reminder")
+        tap("Risk it for now")
+        app.waitForIdle()
+        app.onNodeWithText("You can lose everything").assertDoesNotExist()
         app.onNodeWithText("There is no backup", substring = true).assertExists()
     }
 
@@ -280,11 +301,10 @@ class AppTest {
         }
 
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
+        withPhone()
         tap("Restore from a backup")
         signIn()
         type("Backup passphrase", "not the right one")
-        type("New password", "new password")
-        type("Repeat the password", "new password")
         tap("Restore")
         waitFor("the refusal") { model.ui.value.error != null && !model.ui.value.busy }
         assertEquals(Phase.Create, model.ui.value.phase)
@@ -296,6 +316,12 @@ class AppTest {
         assertEquals("Lost box", host.label)
         assertTrue(host.hasPassword)
         assertEquals(null, model.ui.value.copies!!.backup!!.problem)
+        // One question for both tries, and then the phone opens it.
+        assertEquals(1, phone.asked)
+        app.runOnUiThread { model.lock(byHand = true) }
+        app.waitForIdle()
+        tap("Unlock")
+        waitFor("the vault again") { model.ui.value.phase == Phase.Open }
     }
 
     /** The person at the service's page, who agrees to everything. */
@@ -454,14 +480,10 @@ class AppTest {
             waitFor("the interrupt") { "^C" in screenText() }
 
             // Locked, the shell keeps running, out of sight.
-            app.runOnUiThread { model.lock() }
+            app.runOnUiThread { model.lock(byHand = true) }
             waitFor("the lock screen") { model.ui.value.phase == Phase.Locked }
             picture("7-locked")
             assertTrue(model.ui.value.library.hosts.isEmpty())
-            type("Vault password", "wrong")
-            tap("Unlock")
-            waitFor("the refusal") { model.ui.value.error != null }
-            app.onNode(hasSetTextAction()).performTextReplacement("correct horse")
             tap("Unlock")
             waitFor("the unlocked vault") { model.ui.value.phase == Phase.Open }
             tab.text("exit")
@@ -1142,7 +1164,7 @@ class AppTest {
         app.runOnUiThread { model.lock() }
         waitFor("no name") { title() == "Monitoring" && "Test box" !in now().extras.toString() }
         assertEquals(1, server.connections())
-        app.runOnUiThread { model.unlock("correct horse", saved = false) }
+        app.runOnUiThread { model.unlock(app.activity) }
         waitFor("the name again") { title() == "Monitoring Test box" }
 
         // With the screen off nobody sees it, and nothing is asked.
@@ -1337,24 +1359,148 @@ class AppTest {
         waitFor("none again") { blocked() }
     }
 
-    /** The scan itself is the system's, and not here to be tested. */
-    @Test
-    fun theLockScreenShowsThePasswordOnlyOnRequest() {
-        createVaultWithoutBackup()
-        val isOn = BiometricUnlock::class.java.getDeclaredField("on").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        (isOn.get(model.biometrics) as MutableStateFlow<Boolean>).value = true
+    private fun lock() {
         app.runOnUiThread { model.lock(byHand = true) }
         waitFor("the lock screen") { model.ui.value.phase == Phase.Locked }
+    }
+
+    @Test
+    fun aPhoneWithoutALockGetsNoVault() {
+        waitFor("the first screen") { model.ui.value.phase == Phase.Create }
+        withPhone(hasLock = false)
+        app.onNodeWithText("Create").assertIsNotEnabled()
+        app.onNodeWithText("This phone has no screen lock", substring = true).assertExists()
+        picture("17-no-lock")
+        tap("Set up a screen lock")
+        assertEquals(DevicePolicyManager.ACTION_SET_NEW_PASSWORD, shadowOf(app.activity).nextStartedActivity.action)
+        withPhone()
+        // Without the unlocked phone there is no vault either.
+        phone.cancels = true
+        tap("Create")
+        waitFor("the end of it") { phone.asked == 1 && !model.ui.value.busy }
+        assertEquals(Phase.Create, model.ui.value.phase)
+        phone.cancels = false
+        tap("Create")
+        waitFor("the vault") { model.ui.value.phase == Phase.Open }
+        assertFalse(model.settings.typedPassword.value)
+    }
+
+    @Test
+    fun theScreenLockIsTheOnlyWayIn() {
+        createVaultWithoutBackup()
+        lock()
         app.onNodeWithText("Oryxis is locked").assertExists()
-        app.onNode(hasSetTextAction()).assertDoesNotExist()
         picture("17-locked")
-        tap("Use vault password")
-        type("Vault password", "correct horse")
-        picture("17-password")
+        // What goes wrong for once deletes nothing.
+        phone.fails = true
+        tap("Unlock")
+        waitFor("the failure") { model.lastOpening.value == ScreenLock.Opened.Failed && !model.ui.value.busy }
+        app.onNodeWithText("Nothing was deleted", substring = true).assertExists()
+        phone.fails = false
+        tap("Cannot unlock?")
+        app.onNode(hasSetTextAction()).assertDoesNotExist()
+        picture("17-stuck")
+        tap("Unlock")
+        waitFor("the unlocked vault") { model.ui.value.phase == Phase.Open }
+
+        // The screen lock was removed: only a new start is left, after a yes.
+        lock()
+        phone.isGone = true
+        tap("Unlock")
+        waitFor("the loss") { model.lastOpening.value == ScreenLock.Opened.Lost && !model.ui.value.busy }
+        picture("17-lost")
+        tap("Start with an empty vault")
+        tap("Cancel")
+        assertEquals(Phase.Locked, model.ui.value.phase)
+        tap("Restore from a backup")
+        picture("17-delete")
+        tap("Delete")
+        waitFor("the restore") { model.ui.value.phase == Phase.Create && model.ui.value.page == Page.Restore }
+        goBack()
+        phone.isGone = false
+        tap("Create")
+        waitFor("a new vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
+        assertTrue(model.ui.value.library.hosts.isEmpty())
+        // The new one opens too.
+        lock()
+        tap("Unlock")
+        waitFor("the new vault again") { model.ui.value.phase == Phase.Open }
+    }
+
+    /** From before the phone's lock was the only way: whoever chose a
+     *  password types it once more, and can still when that lock is gone. */
+    @Test
+    fun aVaultWithAPasswordMovesToTheScreenLock() {
+        createVaultWithoutBackup()
+        lock()
+        // As version 0.9 leaves it, without the biometric unlock.
+        app.runOnUiThread {
+            model.startOver(restoring = false)
+        }
+        waitFor("the empty phone") { model.ui.value.phase == Phase.Create && !model.ui.value.busy }
+        val vault = AppModel::class.java.getDeclaredField("vault").apply { isAccessible = true }.get(model) as MobileVault
+        vault.create("correct horse")
+        vault.lock()
+        model.settings.setTypedPassword(true)
+        @Suppress("UNCHECKED_CAST")
+        val state = AppModel::class.java.getDeclaredField("state").apply { isAccessible = true }.get(model) as MutableStateFlow<UiState>
+        app.runOnUiThread { state.value = state.value.copy(phase = Phase.Locked) }
+        app.waitForIdle()
+        picture("17-last-password")
+        type("Vault password", "wrong")
+        tap("Unlock with the password")
+        waitFor("the refusal") { model.ui.value.error != null && !model.ui.value.busy }
+        assertFalse(model.screenLock.isKept.value)
+        app.onNode(hasSetTextAction()).performTextReplacement("correct horse")
         // The keyboard's own button will do.
         app.onNode(hasSetTextAction()).performImeAction()
-        waitFor("the unlocked vault") { model.ui.value.phase == Phase.Open }
+        waitFor("the unlocked vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
+        assertTrue(model.screenLock.isKept.value)
+        tapIfThere("Risk it for now")
+
+        lock()
+        app.onNode(hasSetTextAction()).assertDoesNotExist()
+        tap("Unlock")
+        waitFor("the vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
+
+        lock()
+        phone.isGone = true
+        tap("Unlock")
+        waitFor("the loss") { model.lastOpening.value == ScreenLock.Opened.Lost && !model.ui.value.busy }
+        picture("17-lost-password")
+        phone.isGone = false
+        type("Vault password", "correct horse")
+        tap("Unlock with the password")
+        waitFor("the vault once more") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
+        lock()
+        tap("Unlock")
+        waitFor("the way it is now") { model.ui.value.phase == Phase.Open }
+    }
+
+    /** The key of an older version is kept until a newer one has its place. */
+    @Test
+    fun anOldKeyIsReplacedOnlyWhenThatWorks() {
+        createVaultWithoutBackup()
+        phone.newest = LockKind.Seconds
+        val files = app.activity.noBackupFilesDir
+        phone.refusesNew = true
+        lock()
+        tap("Unlock")
+        waitFor("the vault, by the old key") { model.ui.value.phase == Phase.Open }
+        assertEquals(listOf("screen-lock"), files.list()!!.filter { "screen-lock" in it })
+        phone.refusesNew = false
+        lock()
+        tap("Unlock")
+        waitFor("the vault") { model.ui.value.phase == Phase.Open }
+        assertEquals(listOf("screen-lock-seconds"), files.list()!!.filter { "screen-lock" in it })
+        lock()
+        tap("Unlock")
+        waitFor("the vault again") { model.ui.value.phase == Phase.Open }
+    }
+
+    private fun tapIfThere(text: String) {
+        if (app.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()) tap(text)
+        app.waitForIdle()
     }
 
     @Test

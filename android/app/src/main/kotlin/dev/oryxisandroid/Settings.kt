@@ -18,6 +18,27 @@ class Settings(context: Context) {
     val ours: String = stored.getString("ours", null)
         ?: UUID.randomUUID().toString().also { stored.edit { putString("ours", it) } }
 
+    private val typed = MutableStateFlow(stored.getBoolean("typed_password", true))
+
+    /** Whether somebody chose a password for the vault, as all did before the
+     *  phone's lock opened it. It still opens that vault in an emergency. */
+    val typedPassword = typed.asStateFlow()
+
+    fun setTypedPassword(yes: Boolean) {
+        // Written before the vault is made that it is about.
+        stored.edit(commit = true) { putBoolean("typed_password", yes) }
+        typed.value = yes
+    }
+
+    /** When the person was last asked to make a backup. */
+    private val told = MutableStateFlow(stored.getLong("told_of_backup", 0))
+    val toldOfBackup = told.asStateFlow()
+
+    fun toldOfBackup(at: Long = System.currentTimeMillis()) {
+        stored.edit { putLong("told_of_backup", at) }
+        told.value = at
+    }
+
     private val lockAfter = MutableStateFlow(stored.getInt("lock_after", 5))
 
     /** Minutes away from the app before the vault locks. */

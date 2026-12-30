@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.text.format.DateUtils
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.time.LocalDate
 import uniffi.oryxis_mobile.BackupAccount
 import uniffi.oryxis_mobile.BackupProblem
@@ -63,6 +65,33 @@ fun problemOf(backup: BackupStatus?): String? = when {
     backup.problem == BackupProblem.WITHOUT_SECRETS -> stringResource(R.string.backup_without_secrets)
     else -> null
 }
+
+/** Nobody can open the vault but this phone, so its loss is said plainly:
+ *  once a week for as long as there is no backup. */
+@Composable
+fun BackupReminder(ui: UiState, model: AppModel) {
+    val told by model.settings.toldOfBackup.collectAsStateWithLifecycle()
+    val now = remember(ui.copies, told) { System.currentTimeMillis() }
+    if (ui.page != null || ui.current != null || ui.copies == null || ui.copies.backup != null) return
+    if (now - told in 0..WEEK) return
+    val later = { model.settings.toldOfBackup() }
+    AlertDialog(
+        onDismissRequest = later,
+        icon = { Glyph(R.drawable.ic_warning) },
+        iconContentColor = MaterialTheme.colorScheme.error,
+        title = { Text(stringResource(R.string.backup_reminder)) },
+        text = { Text(stringResource(R.string.backup_reminder_text)) },
+        confirmButton = {
+            TextButton({
+                later()
+                model.show(Page.Backup)
+            }) { Text(stringResource(R.string.set_up_backup)) }
+        },
+        dismissButton = { TextButton(later) { Text(stringResource(R.string.risk_it)) } },
+    )
+}
+
+private const val WEEK = 7 * DateUtils.DAY_IN_MILLIS
 
 /** On the first screen for as long as losing the phone loses the vault. */
 @Composable
@@ -366,12 +395,12 @@ private fun RestoreFrom(account: BackupAccount, ui: UiState, model: AppModel, on
     val folders = remember(account) { account.folders() }
     var folder by remember(account) { mutableStateOf(folders.firstOrNull()) }
     var passphrase by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var repeated by remember { mutableStateOf("") }
+    val activity = LocalActivity.current ?: return
+    val canLock = canLock(model)
     Form(
         R.string.restore_title, ui, onBack, stringResource(R.string.restore),
-        folder != null && passphrase.isNotBlank() && password.isNotEmpty() && password == repeated,
-        { folder?.let { model.restore(account, it, passphrase, password) } },
+        folder != null && passphrase.isNotBlank() && canLock,
+        { folder?.let { model.restore(activity, account, it, passphrase) } },
     ) {
         SignedIn(account)
         if (folders.isEmpty()) {
@@ -383,8 +412,8 @@ private fun RestoreFrom(account: BackupAccount, ui: UiState, model: AppModel, on
             Field(stringResource(R.string.backup_passphrase), passphrase, secret = true) { passphrase = it }
         }
         FormSection(R.string.this_phone) {
-            Hint(stringResource(R.string.restore_password))
-            NewPassword(password, repeated, { password = it }) { repeated = it }
+            Hint(stringResource(R.string.opens_with_lock))
+            if (!canLock) NoLock()
         }
     }
 }

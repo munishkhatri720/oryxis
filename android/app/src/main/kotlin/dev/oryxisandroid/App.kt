@@ -161,7 +161,7 @@ private fun OpenVault(ui: UiState, model: AppModel) {
         is Question.Login -> LoginDialog(question)
         is Question.LoginPage -> LoginPageDialog(question, model)
         is Question.Unencrypted -> UnencryptedDialog(question)
-        null -> if (ui.link != null) LinkDialog(model)
+        null -> if (ui.link != null) LinkDialog(model) else BackupReminder(ui, model)
     }
 }
 

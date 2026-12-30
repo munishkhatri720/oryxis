@@ -150,9 +150,7 @@ class StorageTest {
 
     private fun createVault() {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
-        type("New password", "correct horse")
-        type("Repeat the password", "correct horse")
-        tap("Create")
+        app.runOnUiThread { model.createForTest(app.activity) }
         waitFor("the open vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
         app.onNodeWithText("Later").performScrollTo().performClick()
         waitFor("the hosts") { model.ui.value.page == null }

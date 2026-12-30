@@ -132,7 +132,7 @@ class ContainersTest {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
         app.runOnUiThread {
             model.settings.setAppearance(Appearance.Dark)
-            model.create("correct horse")
+            model.createForTest(app.activity)
         }
         waitFor("the open vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
         app.runOnUiThread {
