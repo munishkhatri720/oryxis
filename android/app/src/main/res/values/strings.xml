@@ -634,7 +634,8 @@
     <string name="measure_all">Measure all</string>
     <string name="measure_text">S3 does not say how much a bucket holds. To find out, everything in it is listed: one request for every 1000 objects, which most providers charge a tiny amount for.</string>
     <string name="not_measured">Not measured yet</string>
-    <string name="measured_when">measured %1$s</string>
+    <string name="measured_when">Measured %1$s</string>
+    <string name="just_now">just now</string>
     <string name="measured_of">%1$d of %2$d buckets</string>
     <string name="measuring_bucket">Measuring %1$s</string>
     <string name="storage_not_measured">%1$s was not measured. %2$s</string>

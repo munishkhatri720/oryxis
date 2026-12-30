@@ -405,6 +405,7 @@ class Storage(
     }
 
     fun rename(bucket: String, key: String, name: String) {
+        if (name == leaf(key)) return
         val slash = if (key.endsWith('/')) "/" else ""
         within(Work.Move, ObjectPlace(bucket, key), ObjectPlace(bucket, above(key) + name + slash))
     }
@@ -663,7 +664,11 @@ class Storage(
         // They would wait for keys that nobody has any more.
         unfinished().forEach(::drop)
         clearDone()
-        return transfers.value.isNotEmpty()
+        if (transfers.value.isNotEmpty()) return true
+        // It holds the keys. What still runs with it keeps it until its end.
+        opened?.close()
+        opened = null
+        return false
     }
 
     /** The account is gone, or everything is to end. */

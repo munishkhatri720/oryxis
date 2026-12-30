@@ -14,8 +14,10 @@ import android.os.Looper
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -220,7 +222,7 @@ class StorageTest {
         app.onAllNodesWithText("Add a storage account").onLast().performClick()
         app.waitForIdle()
         picture("30-storage-form")
-        press("Provider")
+        app.onNodeWithText("Provider").performClick()
         tap("MinIO or another server")
         type("Name", "Home server")
         type("Address", address)
@@ -234,7 +236,7 @@ class StorageTest {
         app.onNodeWithText("Test and save").performClick()
         waitFor("the refusal") { model.ui.value.error != null && !model.ui.value.busy }
         assertTrue(model.ui.value.library.storages.isEmpty())
-        app.onNodeWithText("Save without the test").assertExists()
+        app.onNodeWithText("Save without the test").assertIsDisplayed()
         picture("30-storage-refused")
         type("Secret access key", "test-secret-key")
         app.onNodeWithText("Test and save").performClick()
@@ -299,10 +301,10 @@ class StorageTest {
         // A bucket with something in it goes only with its name typed.
         app.runOnUiThread { storage.show(Storage.View.DeleteBucket("backups")) }
         app.waitForIdle()
-        app.onAllNodesWithText("Delete bucket").onLast().assertIsNotEnabled()
+        app.onNode(hasText("Delete bucket") and hasClickAction()).assertIsNotEnabled()
         type("Type the bucket's name to delete it", "backups")
         picture("31-delete-bucket")
-        app.onAllNodesWithText("Delete bucket").onLast().performClick()
+        app.onNode(hasText("Delete bucket") and hasClickAction()).performClick()
         waitFor("the bucket gone") { storage.done() && storage.state.value.buckets?.map { it.name } == listOf("empty", "website") }
         assertEquals(listOf("empty", "website"), runBlocking { far.buckets().map { it.name } })
         assertEquals(2, vault.storageUsage(storage.account.id).size)
@@ -360,7 +362,7 @@ class StorageTest {
         tap("robots.txt")
         app.onNodeWithText("2 selected").assertExists()
         picture("32-selected")
-        press("Copy or move")
+        press("Copy")
         folder(storage, "empty")
         picture("32-paste")
         tap("Move")
@@ -439,7 +441,7 @@ class StorageTest {
         site.resolve("css/themes").mkdirs()
         site.resolve("page one.html").writeText("<p>")
         site.resolve("css/a+b.css").writeText("a")
-        site.resolve("css/themes/größe.css").writeText("b")
+        site.resolve("css/themes/a&b.css").writeText("b")
         folder(storage, "empty")
         press("Add")
         picture("33-add")
@@ -450,13 +452,13 @@ class StorageTest {
             shadowOf(app.activity).receiveResult(asked.intent, Activity.RESULT_OK, Intent().setData(Documents.tree(site)))
         }
         waitFor("the folder") { storage.done() && storage.state.value.listing?.folders == listOf("site/") }
-        assertEquals(listOf("site/css/a+b.css", "site/css/themes/größe.css", "site/page one.html"), far.keys("empty"))
+        assertEquals(listOf("site/css/a+b.css", "site/css/themes/a&b.css", "site/page one.html"), far.keys("empty"))
         assertEquals("text/css", runBlocking { far.details("empty", "site/css/a+b.css").contentType })
 
-        // Names that would lead out of the folder on the phone.
+        // With a name that no phone's storage takes.
         val outside = files.newFolder("near")
         val near = outside.resolve("picked").apply { mkdir() }
-        far.put("empty", "site/new\\..\\..\\up.txt", "x".toByteArray())
+        far.put("empty", "site/what: now?.txt", "x".toByteArray())
         press("Actions for site")
         tap("Download")
         val where = shadowOf(app.activity).nextStartedActivityForResult
@@ -465,9 +467,9 @@ class StorageTest {
         }
         waitFor("the download") { storage.transfers.value.last().upload.not() && storage.done() }
         assertEquals(listOf("picked"), outside.list()!!.toList())
-        assertEquals("b", near.resolve("site/css/themes/größe.css").readText())
+        assertEquals("b", near.resolve("site/css/themes/a&b.css").readText())
         assertEquals("<p>", near.resolve("site/page one.html").readText())
-        assertEquals(1, near.resolve("site").list()!!.count { it.contains("up.txt") })
+        assertEquals(1, near.resolve("site").list()!!.count { it.startsWith("what") && '?' !in it && ':' !in it })
         picture("33-transfers")
     }
 

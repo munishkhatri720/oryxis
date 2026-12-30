@@ -160,8 +160,11 @@ private fun moment(seconds: Long): String = DateUtils.formatDateTime(
 )
 
 @Composable
-private fun ago(seconds: Long): String =
-    DateUtils.getRelativeTimeSpanString(seconds * 1000, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString()
+private fun ago(seconds: Long): String {
+    val now = System.currentTimeMillis()
+    if (now - seconds * 1000 < DateUtils.MINUTE_IN_MILLIS) return stringResource(R.string.just_now)
+    return DateUtils.getRelativeTimeSpanString(seconds * 1000, now, DateUtils.MINUTE_IN_MILLIS).toString()
+}
 
 // The buckets.
 
@@ -243,7 +246,8 @@ private fun Total(
         val objects = objects(measured.sumOf { it.objects.toLong() })
         // The oldest: no part of the sum is older.
         val since = stringResource(R.string.measured_when, ago(measured.minOf { it.measured }))
-        Hint(listOfNotNull(objects, if (measured.size < of) stringResource(R.string.measured_of, measured.size, of) else null, since).joinToString(" · "))
+        val part = if (measured.size < of) stringResource(R.string.measured_of, measured.size, of) else null
+        Hint(listOfNotNull(objects, part).joinToString(" · ") + "\n" + since)
     }
     Measure(measuring, if (of > 1) R.string.measure_all else R.string.measure, onStop, onMeasure)
 }
@@ -280,9 +284,9 @@ private fun About(storage: Storage, bucket: String, state: Storage.State, onBack
                 if (usage == null) {
                     Hint(stringResource(R.string.measure_text))
                 } else {
-                    Hint(objects(usage.objects.toLong()))
-                    usage.modified?.let { Hint(stringResource(R.string.last_change, moment(it))) }
-                    Hint(stringResource(R.string.measured_when, ago(usage.measured)))
+                    val change = usage.modified?.let { stringResource(R.string.last_change, moment(it)) }
+                    val since = stringResource(R.string.measured_when, ago(usage.measured))
+                    Hint(listOfNotNull(objects(usage.objects.toLong()), change, since).joinToString("\n"))
                 }
                 // Another bucket's turn says nothing about this one.
                 if (measuring == null || measuring?.bucket == bucket) {
@@ -465,8 +469,11 @@ private fun Objects(
         },
     ) {
         val names = view.prefix.removeSuffix("/").split('/').takeIf { view.prefix.isNotEmpty() }.orEmpty()
-        Path(names, R.drawable.ic_bucket, stringResource(R.string.top_of_bucket)) { depth ->
-            storage.show(Storage.View.Folder(view.bucket, names.take(depth).joinToString("") { "$it/" }))
+        // At the top, the title says it all.
+        if (names.isNotEmpty()) {
+            Path(names, R.drawable.ic_bucket, stringResource(R.string.top_of_bucket)) { depth ->
+                storage.show(Storage.View.Folder(view.bucket, names.take(depth).joinToString("") { "$it/" }))
+            }
         }
         if (searching) {
             Field(
