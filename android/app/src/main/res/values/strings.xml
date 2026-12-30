@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Oryxis Mobile (unofficial)</string>
+    <string name="app_name">Oryxis</string>
     <string name="create_title">Create your vault</string>
     <string name="create_hint">This password encrypts everything on this phone. Nobody can reset it.</string>
     <string name="locked_title">Oryxis is locked</string>
@@ -163,6 +163,7 @@
     <string name="repeat_passphrase">Type the passphrase again</string>
     <string name="passphrases_differ">The passphrases are different</string>
     <string name="passphrase_hint">Write this passphrase on paper now, or type one of your own. Nobody can reset it: without it, the backup is lost.</string>
+    <string name="secrets_shared">From then on your passwords and private keys also go to the devices you paired: %1$s. You can turn that off again under Sync between devices, for the backup too.</string>
     <string name="secrets_explained">The backup includes your saved passwords and private keys, encrypted with this passphrase.</string>
     <string name="restore_title">Restore from a backup</string>
     <string name="restore">Restore</string>
@@ -172,7 +173,7 @@
     <string name="restore_password">Choose a password for the vault on this phone. It can be a new one.</string>
     <string name="nothing_to_restore">There is no backup in this account.</string>
     <string name="recovery_sheet">Recovery sheet</string>
-    <string name="recovery_print_title">Oryxis Mobile recovery sheet</string>
+    <string name="recovery_print_title">Oryxis recovery sheet</string>
     <string name="recovery_text">Keep this on paper, away from your devices. It is all you need to get your vault back, together with access to your %1$s account.</string>
     <string name="recovery_account">Account</string>
     <string name="recovery_repository">Repository</string>
@@ -184,8 +185,8 @@
     <string name="sign_in">Sign in with the browser</string>
     <string name="sign_in_again">Sign in again</string>
     <string name="reconnect_text">Your backup in %1$s stays as it is. Sign in to the same account again: %2$s.</string>
-    <string name="sign_in_done">Signed in. You can close this page and go back to Oryxis Mobile.</string>
-    <string name="sign_in_failed">Signing in did not work. Go back to Oryxis Mobile to see why.</string>
+    <string name="sign_in_done">Signed in. You can close this page and go back to Oryxis.</string>
+    <string name="sign_in_failed">Signing in did not work. Go back to Oryxis to see why.</string>
     <string name="waiting_for_browser">Signing in to %1$s</string>
     <string name="waiting_text">Finish in the browser, then come back here.</string>
     <string name="open_browser_again">Open the page again</string>
@@ -557,7 +558,7 @@
     <string name="proxy_password">Proxy password</string>
     <string name="proxy_password_text">The proxy gets it unencrypted, so the network on the way to it can read it.</string>
     <string name="terminal_look">Terminal</string>
-    <string name="standard_colors">Oryxis Mobile</string>
+    <string name="standard_colors">Oryxis</string>
     <string name="text_size">Text size</string>
     <string name="smaller">Smaller text</string>
     <string name="larger">Larger text</string>
@@ -968,4 +969,6 @@
     <string name="login_page_waits">This closes by itself once the server lets you in.</string>
     <string name="vpn_hint">This address belongs to a tailnet, and no VPN is on. Is Tailscale connected?</string>
     <string name="open_tailscale">Open Tailscale</string>
+    <string name="haptics">Haptic feedback</string>
+    <string name="haptics_text">Small vibrations for taps, for connections, and for what works or fails</string>
 </resources>

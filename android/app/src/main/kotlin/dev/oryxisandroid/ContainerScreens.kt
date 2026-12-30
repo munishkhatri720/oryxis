@@ -30,7 +30,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -203,7 +202,7 @@ private fun ContainerList(containers: Containers, model: AppModel, onBack: () ->
             }
             groups.forEach { (project, members) ->
                 if (project != null || groups.size > 1) {
-                    item("project $project") {
+                    item(if (project == null) "alone" else "project $project") {
                         ProjectHeader(project, open) { containers.showLogs(project.orEmpty(), all.filter { it.project == project }) }
                     }
                 }

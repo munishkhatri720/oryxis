@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -195,6 +194,10 @@ private fun BackupSetup(ui: UiState, model: AppModel, onBack: () -> Unit) {
             }
         }
         Hint(stringResource(R.string.secrets_explained))
+        // One setting for both: a device that got none so far gets them too.
+        ui.copies?.sync?.takeIf { it.peers.isNotEmpty() && !it.settings.secrets }?.let {
+            Note(stringResource(R.string.secrets_shared, it.peers.joinToString { peer -> peer.name }))
+        }
     }
 }
 

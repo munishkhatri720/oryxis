@@ -30,7 +30,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
@@ -138,11 +137,12 @@ fun <T> Choice(
             readOnly = true,
             label = { Text(label) },
             supportingText = help?.let { { Text(it) } },
+            visualTransformation = covered(false),
             shape = MaterialTheme.shapes.small,
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
             modifier = Modifier.menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable).fillMaxWidth(),
         )
-        ExposedDropdownMenu(open, { open = false }) {
+        ExposedDropdownMenu(open, { open = false }, Modifier.feelsTaps()) {
             val choose = { value: T? ->
                 open = false
                 onChoose(value)

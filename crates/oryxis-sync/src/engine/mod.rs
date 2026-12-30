@@ -484,6 +484,8 @@ impl SyncEngine {
                         _ = shutdown_rx.recv() => break,
                     }
                 }
+                // Those that are open end too: each has the vault's key.
+                endpoint.close(0u32.into(), b"sync stopped");
             });
         }
 

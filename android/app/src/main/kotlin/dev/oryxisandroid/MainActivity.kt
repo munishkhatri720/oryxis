@@ -40,12 +40,14 @@ class MainActivity : ComponentActivity() {
     private fun follow(intent: Intent) {
         // The list of recent apps sends the last one again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
+        // Any app may start this one. The rest is only for our notifications.
+        if (intent.getStringExtra(OURS) != model.settings.ours) return
         val what = intent.action
         if (what == SHELL || what == FILES || what == MONITOR) intent.getStringExtra(HOST)?.let { model.goTo(it, what) }
         if (intent.action == SHARES) {
             intent.getStringExtra(HOST)?.let { model.goToShares(it, intent.getStringExtra(ShareNotices.STOP)) }
         }
-        if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
     override fun onStart() {
@@ -64,5 +66,8 @@ class MainActivity : ComponentActivity() {
         const val MONITOR = "monitor"
         const val SHARES = "shares"
         const val HOST = "host"
+
+        /** [Settings.ours], on what the app sends to itself. */
+        const val OURS = "ours"
     }
 }

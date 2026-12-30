@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -61,6 +60,7 @@ import uniffi.oryxis_mobile.TerminalKey
 fun DesktopScreen(desktop: Desktop, model: AppModel) {
     val context = LocalContext.current
     val view = remember { DesktopView(context) }
+    view.isHapticFeedbackEnabled = LocalHaptics.current
     val status by desktop.status.collectAsStateWithLifecycle()
     val session by desktop.session.collectAsStateWithLifecycle()
     val lost by desktop.lost.collectAsStateWithLifecycle()
@@ -87,7 +87,7 @@ fun DesktopScreen(desktop: Desktop, model: AppModel) {
             Column(if (full) Modifier.imePadding() else Modifier.safeDrawingPadding()) {
                 if (!full) Bar(desktop, view, model, if (sideways) ({ controls = false }) else null)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    AndroidView({ view }, Modifier.fillMaxSize().clipToBounds())
+                    AndroidView({ view }, Modifier.fillMaxSize().clipToBounds().feelsItself())
                     if (full) {
                         IconButton(
                             { controls = true },

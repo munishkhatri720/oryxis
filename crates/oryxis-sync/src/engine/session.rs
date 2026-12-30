@@ -58,6 +58,17 @@ pub(super) struct Accepted {
 /// Accept an incoming QUIC connection and read its first message
 /// (a `Hello` or a `PairingHello`).
 pub(super) async fn accept_first(incoming: quinn::Incoming) -> Result<Accepted, SyncError> {
+    // Whoever dials says who they are at once. A stranger who does not could
+    // otherwise keep the connection, and what serves it, for as long as they like.
+    tokio::time::timeout(HELLO_TIMEOUT, first_message(incoming))
+        .await
+        .map_err(|_| SyncError::Transport("Accept: no Hello in time".into()))?
+}
+
+/// CHOSEN: long enough for a slow mobile network.
+const HELLO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+async fn first_message(incoming: quinn::Incoming) -> Result<Accepted, SyncError> {
     let connection = incoming
         .await
         .map_err(|e| SyncError::Transport(format!("Accept: {}", e)))?;

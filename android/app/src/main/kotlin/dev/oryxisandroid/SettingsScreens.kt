@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
@@ -49,6 +48,8 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
         Part(R.string.part_appearance) {
             Look(model.settings)
             Live(model.settings)
+            val haptics by model.settings.haptics.collectAsStateWithLifecycle()
+            SwitchEntry(R.string.haptics, R.string.haptics_text, R.drawable.ic_vibration, haptics, onChange = model.settings::setHaptics)
             val theme by model.settings.terminalTheme.collectAsStateWithLifecycle()
             Entry(R.string.terminal_look, theme.ifEmpty { stringResource(R.string.standard_colors) }, R.drawable.ic_terminal) {
                 model.show(Page.TerminalLook)

@@ -2,6 +2,7 @@ package dev.oryxisandroid
 
 import android.content.Context
 import androidx.core.content.edit
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import uniffi.oryxis_mobile.ScreenCursorShape
@@ -11,6 +12,11 @@ enum class Appearance { System, Dark, Light }
 /** What this phone remembers outside the vault: nothing secret. */
 class Settings(context: Context) {
     private val stored = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    /** Known to this app alone, to tell its own notifications from another
+     *  app that starts it. Kept: a notification may outlive the app. */
+    val ours: String = stored.getString("ours", null)
+        ?: UUID.randomUUID().toString().also { stored.edit { putString("ours", it) } }
 
     private val lockAfter = MutableStateFlow(stored.getInt("lock_after", 5))
 
@@ -38,6 +44,16 @@ class Settings(context: Context) {
     fun setStreamer(on: Boolean) {
         stored.edit { putBoolean("streamer", on) }
         streaming.value = on
+    }
+
+    private val ticks = MutableStateFlow(stored.getBoolean("haptics", true))
+
+    /** Whether the phone vibrates a little when something is done with it. */
+    val haptics = ticks.asStateFlow()
+
+    fun setHaptics(on: Boolean) {
+        stored.edit { putBoolean("haptics", on) }
+        ticks.value = on
     }
 
     /** Dark, as a terminal is, until something else is chosen. */

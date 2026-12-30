@@ -190,6 +190,10 @@ class SessionService : Service() {
                 builder.setColorized(true)
             }
         }
+        // Before Android 12 the system asks nobody to unlock the phone first.
+        if (Build.VERSION.SDK_INT < 31 && now.locked) {
+            builder.setActions(*builder.build().actions.orEmpty().filterNot { it.extras.getBoolean(UNLOCKED) }.toTypedArray())
+        }
         return builder.build()
     }
 
@@ -354,6 +358,7 @@ class SessionService : Service() {
     private fun toApp(what: String?, hostId: String?): PendingIntent = PendingIntent.getActivity(
         this, 0,
         Intent(this, MainActivity::class.java).setAction(what).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP).apply {
+            putExtra(MainActivity.OURS, model.settings.ours)
             if (hostId != null) putExtra(MainActivity.HOST, hostId).setIdentifier(hostId)
         },
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -373,7 +378,10 @@ class SessionService : Service() {
     private fun action(
         @StringRes name: Int, @DrawableRes icon: Int, what: PendingIntent, whenUnlocked: Boolean = false,
     ): Notification.Action = Notification.Action.Builder(Icon.createWithResource(this, icon), getString(name), what)
-        .apply { if (whenUnlocked && Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true) }
+        .apply {
+            extras.putBoolean(UNLOCKED, whenUnlocked)
+            if (whenUnlocked && Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true)
+        }
         .build()
 
     companion object {
@@ -383,6 +391,9 @@ class SessionService : Service() {
         private const val CANCEL = "cancel"
         private const val FORGET = "forget"
         private const val STOP = "stop"
+
+        /** On an action: only for whoever can unlock the phone. */
+        private const val UNLOCKED = "unlocked"
         private const val LEAVE = "leave"
 
         /** In percent: from there on it is worth a warning. */

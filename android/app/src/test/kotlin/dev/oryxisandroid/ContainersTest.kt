@@ -218,6 +218,11 @@ class ContainersTest {
             // Somebody else ends one, and the list follows.
             docker.run("rm", "-f", "cache")
             waitFor("the change") { state("cache") == null }
+            // Its image may say any project, also what no project is called.
+            val image = docker.run("inspect", "-f", "{{.Config.Image}}", "backup").trim()
+            docker.run("create", "--name", "odd", "--label", "com.docker.compose.project=null", image)
+            waitFor("both groups") { state("odd") != null }
+            app.onNodeWithText("null").assertExists()
 
             // Out of sight and locked, it is over.
             assertEquals(1, server.connections())

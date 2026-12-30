@@ -21,6 +21,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -218,6 +219,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     /** What came of the copies that ended while the app was not in sight. */
     private val copied = MutableStateFlow<CopyEnd?>(null)
 
+    /** Each time the last of some copies ends. */
+    val copiesEnded = MutableSharedFlow<CopyEnd>(extraBufferCapacity = 1)
+
     private val doing = MutableStateFlow<Doing?>(null)
     private var away: Job? = null
 
@@ -275,6 +279,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     init {
         scope.launch {
             watchCopies(state.map { it.browsers + it.storages }) { end ->
+                copiesEnded.tryEmit(end)
                 if (leftAt == null) return@watchCopies
                 copied.value = end
                 scope.launch {
@@ -414,7 +419,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
             open != null -> show(open)
             tabs.isNotEmpty() -> reconnect(tabs.last())
             // Android ended the app meanwhile, and its shells with it.
-            else -> host?.let(::connect)
+            host != null -> connect(host)
+            else -> return
         }
         state.update { it.copy(page = null) }
     }

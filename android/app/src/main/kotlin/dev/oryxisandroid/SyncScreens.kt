@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -203,7 +202,10 @@ fun QrCode(text: String) {
 fun LinkDialog(model: AppModel) = AlertDialog(
     onDismissRequest = { model.answerLink(false) },
     title = { Text(stringResource(R.string.link_question)) },
-    text = { Text(stringResource(R.string.link_text)) },
+    text = {
+        OnlySeenTaps()
+        Text(stringResource(R.string.link_text))
+    },
     confirmButton = { TextButton({ model.answerLink(true) }) { Text(stringResource(R.string.pair)) } },
     dismissButton = { TextButton({ model.answerLink(false) }) { Text(stringResource(R.string.cancel)) } },
 )

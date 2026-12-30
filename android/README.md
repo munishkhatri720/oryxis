@@ -1,4 +1,4 @@
-# Oryxis Mobile (unofficial)
+# Oryxis for Android
 
 An Android client for Oryxis vaults. The interface is Kotlin and Compose;
 the vault, the crypto and SSH are the desktop's own Rust crates, reached
@@ -24,7 +24,7 @@ copies show around the camera, on phones that do that.
 ## Install
 
 Needs Android 10 or newer on an arm64 phone. From a release of this repository
-whose name starts with *Oryxis Mobile*, take the `.apk` and the `.sha256` next
+whose name starts with *Oryxis for Android*, take the `.apk` and the `.sha256` next
 to it, and check one against the other with `sha256sum -c *.sha256`. Open the
 APK on the phone; Android asks once whether the browser or file manager may
 install apps.
@@ -89,8 +89,8 @@ with your desktops directly.
 **GitHub** takes a fine-grained token for one private repository, and keeps the
 history: a mistake can be undone. A desktop can join the same folder.
 
-**Google Drive, OneDrive and Dropbox** want every app to be registered. Oryxis
-Mobile brings no registration, so you make your own, once, for free, and type
+**Google Drive, OneDrive and Dropbox** want every app to be registered. This
+app brings no registration, so you make your own, once, for free, and type
 its ID into the app. A desktop can only join with a build that uses the same
 registration, so sync desktops with the phone directly instead.
 
@@ -184,8 +184,10 @@ published with the release.
 
 * Anyone with the link reaches the service, and Cloudflare carries the
   traffic. Quick tunnels are meant for tests and come without a guarantee.
-* The end is kept by the server itself, also when the phone is off. It can
-  be moved, which keeps the link. No share lasts longer than a week without
+* The end is kept by the server itself, also when the phone is off: by a small
+  script beside `cloudflared`. Should somebody kill only that one, the share
+  ends when the app next looks, or after a week.
+  The end can be moved, which keeps the link. No share lasts longer than a week without
   being started again.
 * The page lists every share of the login user on that server, whichever
   device started it. A restart of the server ends them all. So does a logout
@@ -240,7 +242,7 @@ outside the repository. `keytool` comes with the JDK and asks for a password:
 
 ```bash
 keytool -genkeypair -keystore ~/oryxis-mobile.jks -alias oryxis \
-  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Oryxis Mobile (unofficial)"
+  -keyalg RSA -keysize 4096 -validity 10000 -dname "CN=Oryxis for Android"
 ```
 
 **Keep a copy of the file and its password in a safe place.** Without them, no
@@ -258,7 +260,7 @@ gh secret set ANDROID_KEY_PASSWORD -R <owner>/<repository>  # only if the key ha
 ```
 
 `-R` matters in a fork: without it `gh` may pick the repository it was forked
-from. To try the key, run *Release the Android app* by hand under *Actions*. It
+from. To try the key, run *Release the Android app* under *Actions* on a branch. It
 leaves the signed APK as an artifact and publishes nothing.
 
 To cut a release, raise `versionCode` and `versionName` in
@@ -266,8 +268,9 @@ To cut a release, raise `versionCode` and `versionName` in
 `android-v` and the versionName:
 
 ```bash
-git tag android-v0.8.0
-git push origin android-v0.8.0
+git tag android-v0.9.0
+git push origin android-v0.9.0
+gh workflow run android-release.yml --ref android-v0.9.0 -R <owner>/<repository>
 ```
 
 The workflow refuses a tag that does not match, and puts the APK and its

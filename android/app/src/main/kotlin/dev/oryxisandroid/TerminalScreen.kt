@@ -39,7 +39,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -97,6 +96,7 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
             },
         )
     }
+    view.isHapticFeedbackEnabled = LocalHaptics.current
     val status by tab.status.collectAsStateWithLifecycle()
     val session by tab.session.collectAsStateWithLifecycle()
     val selecting by tab.selecting.collectAsStateWithLifecycle()
@@ -130,7 +130,7 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
                 AndroidView(
                     { view },
                     // Clipped: the view fills its background, and would fill all of it.
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp).clipToBounds(),
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 2.dp).clipToBounds().feelsItself(),
                 )
                 QuietNotice(tab)
                 when (val now = status) {
@@ -317,6 +317,7 @@ fun Cap(
                     true
                 }
             }
+            .feelsItself()
             .pointerInput(repeats) {
                 awaitEachGesture {
                     awaitFirstDown()

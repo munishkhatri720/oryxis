@@ -411,6 +411,13 @@ impl SshEngine {
             )
             .with_rekey_limit_mb(hop.rekey_limit_mb);
         engine.pinned_agent_key = None;
+        // A hop only passes the target's connection on. It could open these
+        // channels itself, asked to or not, and with the first of them sign
+        // with the target's keys.
+        engine.agent_forwarding = false;
+        engine.agent_key = None;
+        engine.x11 = None;
+        engine.remote_routes = None;
         // Its banners are its own, not the target's.
         match engine.login_pages.take() {
             Some(pages) => engine.with_login_page_ask(pages.ask),

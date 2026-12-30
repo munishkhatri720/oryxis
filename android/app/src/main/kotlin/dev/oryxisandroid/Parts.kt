@@ -23,7 +23,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -101,16 +100,21 @@ fun RowGroup(content: @Composable ColumnScope.() -> Unit) = Column(
     content = content,
 )
 
-/** The same as [RowGroup], for a list that is only drawn where it shows. */
+/** The same as [RowGroup], for a list that is only drawn where it shows.
+ *  A server that names one thing twice gets one row: a second one with the
+ *  same [key] would end the app. */
 fun <T> LazyListScope.rows(
     all: List<T>,
     key: ((T) -> Any)? = null,
     row: @Composable (item: T, shape: Shape) -> Unit,
-) = itemsIndexed(all, key?.let { { _, item -> it(item) } }) { at, item ->
-    val top = if (at == 0) 20.dp else 5.dp
-    val bottom = if (at == all.lastIndex) 20.dp else 5.dp
-    Box(Modifier.animateItem().padding(horizontal = Space.page, vertical = 1.dp)) {
-        row(item, RoundedCornerShape(top, top, bottom, bottom))
+) {
+    val each = if (key == null) all else all.distinctBy(key)
+    itemsIndexed(each, key?.let { { _, item -> it(item) } }) { at, item ->
+        val top = if (at == 0) 20.dp else 5.dp
+        val bottom = if (at == each.lastIndex) 20.dp else 5.dp
+        Box(Modifier.animateItem().padding(horizontal = Space.page, vertical = 1.dp)) {
+            row(item, RoundedCornerShape(top, top, bottom, bottom))
+        }
     }
 }
 

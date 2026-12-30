@@ -199,6 +199,32 @@ mod tests {
         engine.stop();
     }
 
+    /// It would keep the vault, and its key, for as long as whoever dialled
+    /// likes, also after the vault was locked.
+    #[tokio::test]
+    async fn stopping_ends_the_connections_that_are_open() {
+        let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let config = SyncConfig { enabled: true, mode: SyncMode::Manual, listen_port: port, ..SyncConfig::default() };
+        let vault = Arc::new(Mutex::new(test_vault()));
+        let mut engine = SyncEngine::new(config, DeviceIdentity::generate("test"), Arc::clone(&vault));
+        let _events = engine.take_events();
+        engine.start().unwrap();
+        let dialler = crate::transport::create_client_endpoint().unwrap();
+        let open = dialler.connect(([127, 0, 0, 1], port).into(), "oryxis").unwrap().await.unwrap();
+        // Says nothing, as a stranger would.
+        engine.stop();
+        drop(engine);
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(5), open.closed()).await;
+        assert!(matches!(ended, Ok(quinn::ConnectionError::ApplicationClosed(_))), "{ended:?}");
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while Arc::strong_count(&vault) > 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("something still holds the vault");
+    }
+
     #[test]
     fn load_or_generate_creates_then_returns_same_identity() {
         let vault = test_vault();

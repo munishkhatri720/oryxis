@@ -287,12 +287,16 @@ impl MobileVault {
         }
         // A backup without the passwords and keys would not bring back a
         // single login.
+        let before = hold(&store).get_setting(SECRETS)?;
         hold(&store).set_setting(SECRETS, "true")?;
         let device = sync::device_name(&hold(&store));
         let provider = account.app.provider;
-        cloud::sync_round(&account.target(&folder), &account.auth(), Arc::clone(&store), *key, &device)
-            .await
-            .map_err(|e| describe(provider, e))?;
+        let round = cloud::sync_round(&account.target(&folder), &account.auth(), Arc::clone(&store), *key, &device).await;
+        if let Err(e) = round {
+            // Paired devices go by it too: without a backup it is as it was.
+            hold(&store).set_setting(SECRETS, before.as_deref().unwrap_or("false"))?;
+            return Err(describe(provider, e));
+        }
         {
             let store = hold(&store);
             forget(&store)?;

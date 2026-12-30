@@ -28,6 +28,10 @@ import android.view.inputmethod.EditorInfo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -50,6 +54,7 @@ import androidx.core.os.BundleCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.children
 import androidx.lifecycle.Lifecycle
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.ServerSocket
@@ -347,7 +352,7 @@ class AppTest {
     fun theRecoverySheetFitsAPage() {
         val page = Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         drawSheet(
-            Canvas(page), "Oryxis Mobile recovery sheet",
+            Canvas(page), "Oryxis recovery sheet",
             listOf(
                 "Account" to "Google Drive: somebody.with.a.long.name@example.org",
                 "Client ID" to "a client id as long as the ones that Google hands out, over 2 lines",
@@ -1067,6 +1072,44 @@ class AppTest {
         waitFor("the address again") { app.onAllNodesWithText("127.0.0.1", substring = true).fetchSemanticsNodes().isNotEmpty() }
         more("Start streamer mode")
         waitFor("it on") { model.settings.streamer.value }
+    }
+
+    @Test
+    fun theAppIsFelt() = inUse { _ ->
+        fun screens(view: View): List<View> =
+            listOf(view) + if (view is ViewGroup) view.children.flatMap(::screens) else emptySequence()
+        fun felt() = screens(app.activity.window.decorView).map { shadowOf(it).lastHapticFeedbackPerformed() }.max()
+        // The shell opened, and so did the files.
+        assertEquals(HapticFeedbackConstants.CONFIRM, felt())
+        app.onNodeWithText("Snippets").performTouchInput { click() }
+        waitFor("the tap") { felt() == HapticFeedbackConstants.CONTEXT_CLICK }
+        // Not what only moves the list, nor a tap on nothing.
+        app.runOnUiThread { screens(app.activity.window.decorView).forEach { it.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } }
+        app.onRoot().performTouchInput { swipeUp() }
+        app.waitForIdle()
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, felt())
+        app.runOnUiThread { model.settings.setHaptics(false) }
+        app.onNodeWithText("Hosts").performTouchInput { click() }
+        app.waitForIdle()
+        assertEquals(HapticFeedbackConstants.CLOCK_TICK, felt())
+    }
+
+    @Test
+    fun anotherAppCannotSteerThisOne() = withHost { _ ->
+        val host = model.ui.value.library.hosts.single().id
+        fun start(ours: String?) = app.runOnUiThread {
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(
+                app.activity,
+                Intent(app.activity, MainActivity::class.java).setAction(MainActivity.MONITOR)
+                    .putExtra(MainActivity.HOST, host).putExtra(MainActivity.OURS, ours),
+            )
+        }
+        start(null)
+        start("guessed")
+        app.waitForIdle()
+        assertNull(model.ui.value.page)
+        start(model.settings.ours)
+        waitFor("the monitor") { model.ui.value.page is Page.Monitor }
     }
 
     @Test

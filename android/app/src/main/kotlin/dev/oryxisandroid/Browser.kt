@@ -296,6 +296,10 @@ class Browser(
             kind
         }
         if (found.size >= MOST_FILES) throw MobileException.Invalid(app.getString(R.string.too_many_files, MOST_FILES))
+        if (path.length > LONGEST_PATH) {
+            skipped += path.takeLast(LONGEST_PATH)
+            return
+        }
         when (real) {
             // A link's own mode says nothing about the file.
             FileKind.FILE -> found += Found(path, false, size, mode.takeIf { kind == FileKind.FILE })
@@ -446,6 +450,9 @@ class Browser(
         private const val LOOK_MILLIS = 5_000L
         /** In one folder's copy. A server can make up folders without end. */
         private const val MOST_FILES = 100_000
+
+        /** As Linux has it: a server that goes on and on would fill the memory. */
+        private const val LONGEST_PATH = 4096
 
         fun transferFolder(app: Application) = TransferQueue.folder(app)
     }

@@ -104,14 +104,18 @@ pub(crate) fn attach(
     tokio::spawn(async move {
         while let Some((query, answer)) = login_rx.recv().await {
             let expected = query.prompts.len();
+            if expected > MOST_FIELDS {
+                let _ = answer.send(None);
+                continue;
+            }
             let prompt = LoginPrompt {
                 host: host.clone(),
-                title: query.name,
-                instructions: query.instructions,
+                title: shorten(query.name),
+                instructions: shorten(query.instructions),
                 fields: query
                     .prompts
                     .into_iter()
-                    .map(|p| LoginField { label: p.prompt, echo: p.echo })
+                    .map(|p| LoginField { label: shorten(p.prompt), echo: p.echo })
                     .collect(),
             };
             let answers = prompts.login(prompt).await.filter(|a| a.len() == expected);
@@ -120,6 +124,15 @@ pub(crate) fn attach(
     });
 
     engine.with_host_key_ask(key_tx).with_kbi_ask(login_tx).with_login_page_ask(page_tx)
+}
+
+/// CHOSEN: no login asks for more; a server that does would only fill the
+/// screen, and the memory.
+const MOST_FIELDS: usize = 16;
+
+/// What a server says, as far as a person would read it.
+fn shorten(said: String) -> String {
+    if said.chars().count() > 4000 { said.chars().take(4000).collect() } else { said }
 }
 
 async fn show_pages(

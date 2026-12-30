@@ -1,18 +1,18 @@
 name: Release the Android app
 
-# A tag `android-v0.8.0` builds, signs and publishes the app with that
-# versionName as a GitHub release. Run by hand, it leaves the signed APK as
-# an artifact of the run instead. android/README.md says which secrets it
-# needs and how to make the key.
+# Run by hand on a tag such as `android-v0.9.0`, it builds, signs and publishes
+# the app with that versionName as a GitHub release. Run on a branch, it leaves
+# the signed APK as an artifact of the run instead. android/README.md says
+# which secrets it needs and how to make the key.
+#
+# The actions are named by commit: a tag can be moved, and what they do ends up
+# in the app that is signed.
 #
 # Three jobs, so that each holds one kind of power: the build, which runs the
 # code of every dependency, sees no secret; the signing runs nothing but the
 # SDK's own tool; and only the publishing may write to the repository.
 
 on:
-  push:
-    tags:
-      - 'android-v*'
   workflow_dispatch:
 
 concurrency:
@@ -37,7 +37,7 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       # First, not after a build of half an hour.
       - name: Check the secrets
         env:
@@ -69,10 +69,10 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: aarch64-linux-android
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: 21
@@ -84,7 +84,7 @@ jobs:
       - name: Build
         working-directory: android
         run: ./gradlew -Poryxis.abis=arm64-v8a assembleRelease
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: unsigned
           path: android/app/build/outputs/apk/release/app-release-unsigned.apk
@@ -96,7 +96,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: unsigned
           path: unsigned
@@ -116,7 +116,7 @@ jobs:
             exit 1
           fi
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 | sort -V | tail -1)
-          apk="oryxis-mobile-$VERSION-arm64-v8a.apk"
+          apk="oryxis-android-$VERSION-arm64-v8a.apk"
           mkdir signed
           # The passwords are named, not given: a command line is readable
           # by every process.
@@ -131,9 +131,9 @@ jobs:
       - name: Remove the keystore
         if: always()
         run: rm -f "$RUNNER_TEMP/release.keystore"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: oryxis-mobile-release
+          name: oryxis-android-release
           path: signed/
           if-no-files-found: error
 
@@ -145,9 +145,9 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: oryxis-mobile-release
+          name: oryxis-android-release
           path: signed
       # GitHub's own tool: this job can write to the repository.
       - name: Publish
@@ -158,6 +158,6 @@ jobs:
           set -euo pipefail
           # "Latest" is the desktop app's: its updater and the website ask for it.
           gh release create "$GITHUB_REF_NAME" signed/* --repo "$GITHUB_REPOSITORY" --verify-tag --latest=false \
-            --title "Oryxis Mobile $VERSION (unofficial)" \
+            --title "Oryxis for Android $VERSION" \
             --notes "An unofficial Android client for Oryxis vaults, not a release of the Oryxis project.
           For phones with Android 10 or newer (arm64). \`android/README.md\` says how to install it."

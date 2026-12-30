@@ -137,6 +137,7 @@ pub(crate) async fn run(
     let mut scale_now = scale_percent;
     let mut logged_on_at: Option<tokio::time::Instant> = None;
     let (width, height) = (result.desktop_size.width, result.desktop_size.height);
+    size_ok(width, height)?;
     carry.current = Some(Wanted { width, height, scale_percent: scale_now });
     let mut image = DecodedImage::new(PixelFormat::RgbA32, width, height);
     if let Ok(mut s) = surface.lock() {
@@ -376,6 +377,7 @@ pub(crate) async fn run(
                 ActiveStageOutput::SessionId(id) => tracing::debug!(id, "rdp: remote session id"),
                 ActiveStageOutput::DeactivateAll => {
                     let reactivated = reactivate(&mut framed, &activation_factory, &mut stage, &mut held, stop).await?;
+                    size_ok(reactivated.width, reactivated.height)?;
                     image = DecodedImage::new(PixelFormat::RgbA32, reactivated.width, reactivated.height);
                     refresh_rect_support = reactivated.refresh_rect_support;
                     suppress_output_support = reactivated.suppress_output_support;
@@ -617,6 +619,17 @@ impl Waker<'_> {
             let _ = self.events.send(RdpEvent::Changed);
         }
     }
+}
+
+/// Asked before there is memory for it: a server may say any size, and two
+/// pictures of the largest are 8 GB. CHOSEN: 8K at most on a phone, as with
+/// VNC, and some large monitors side by side elsewhere.
+fn size_ok(width: u16, height: u16) -> Result<(), RdpError> {
+    let most = if cfg!(target_os = "android") { 7680 * 4320 } else { 16384 * 8192 };
+    if u32::from(width) * u32::from(height) > most {
+        return Err(RdpError::Session(format!("the server's desktop is too large ({width} x {height})")));
+    }
+    Ok(())
 }
 
 fn flush(wake: &Waker<'_>, drew: bool) {

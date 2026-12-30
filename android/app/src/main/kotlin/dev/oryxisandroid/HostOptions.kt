@@ -114,6 +114,7 @@ fun MoreOptions(form: OptionsForm, ui: UiState, overSsh: Boolean) {
     OutlinedTextField(
         form.notes, { form.notes = it }, Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.notes)) }, shape = MaterialTheme.shapes.small, minLines = 2, maxLines = 6,
+        visualTransformation = covered(false),
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
     )
     Colors(form.color) { form.color = it }

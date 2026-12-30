@@ -75,6 +75,7 @@ class ShareNotices(private val context: Context, private val settings: Settings)
     private fun toApp(hostId: String, stop: String?): PendingIntent = PendingIntent.getActivity(
         context, 0,
         Intent(context, MainActivity::class.java).setAction(MainActivity.SHARES).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(MainActivity.OURS, settings.ours)
             .putExtra(MainActivity.HOST, hostId).putExtra(STOP, stop).setIdentifier("$hostId/$stop"),
         FLAGS,
     )

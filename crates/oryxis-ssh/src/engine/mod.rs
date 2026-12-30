@@ -428,6 +428,23 @@ mod tests {
         assert!(engine.pinned_agent_key.is_some());
     }
 
+    /// It could open the channels for them unasked, and sign with that key.
+    #[test]
+    fn a_hop_gets_no_agent_and_no_forwards_of_the_target() {
+        let key = russh::keys::PrivateKey::random(&mut russh::keys::key::safe_rng(), russh::keys::Algorithm::Ed25519)
+            .unwrap()
+            .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+            .unwrap();
+        let mut engine = SshEngine::new().with_agent_key(&key);
+        engine.remote_routes = Some(Default::default());
+        let bastion = oryxis_core::models::connection::Connection::new("bastion", "bastion.example");
+        let handler = engine.for_hop(&bastion, None).make_handler("bastion.example", 22);
+        assert!(!handler.agent_forwarding && handler.agent_key.is_none());
+        assert!(handler.x11.is_none() && handler.remote_routes.is_none());
+        let handler = engine.make_handler("target.example", 22);
+        assert!(handler.agent_forwarding && handler.agent_key.is_some() && handler.remote_routes.is_some());
+    }
+
     #[test]
     fn a_hop_negotiates_with_its_own_algorithms() {
         // A legacy cipher pinned for an old target stays on the target.
