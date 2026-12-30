@@ -6744,6 +6744,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "oryxis-s3"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.23.1",
+ "bytes",
+ "chrono",
+ "hex",
+ "hmac 0.13.0",
+ "http-body",
+ "md-5",
+ "quick-xml",
+ "reqwest",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+ "zeroize",
+]
+
+[[package]]
 name = "oryxis-serial"
 version = "0.1.0"
 dependencies = [
