@@ -315,3 +315,21 @@ fn the_settings_are_the_desktops() {
     vault.save_host(HostDraft { id: Some(shown.id), protocol: None, mosh: None, ..draft }).unwrap();
     assert_eq!(stored().protocol, ConnectionProtocol::Raw);
 }
+
+/// Kotlin polls a call on its own threads, whose stack is half of what the
+/// runtime's have. Overrunning it ends the app without a word.
+#[test]
+fn a_login_fits_the_stack_of_the_callers_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = new_vault(dir.path());
+    let (_server, draft) = mosh_host(&vault, MoshSettings::default());
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+    std::thread::scope(|scope| {
+        let login = || {
+            let trust = Answer::new(HostKeyDecision::Trust);
+            let connect = vault.connect(draft.id.clone().unwrap(), 80, 24, trust, Arc::new(View::default()));
+            runtime.block_on(connect).unwrap().disconnect();
+        };
+        std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(scope, login).unwrap();
+    });
+}

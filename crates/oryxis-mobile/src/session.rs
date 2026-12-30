@@ -262,10 +262,20 @@ pub(crate) async fn open(
     listener: Arc<dyn SessionListener>,
 ) -> Result<Arc<TerminalSession>, MobileError> {
     let (cols, rows) = clamp_size(cols, rows);
-    let (shell, mut output) = match way {
-        Way::Ssh(plan) => open_ssh(*plan, vault, cols, rows, prompts, &listener).await?,
-        Way::Telnet(config) => open_telnet(*config, cols, rows).await?,
-    };
+    // On a thread of the runtime: a login goes deep, and the threads that
+    // Kotlin calls from have half the stack. In a set, because dropping that
+    // ends the task when the caller gives up.
+    let mut opening = tokio::task::JoinSet::new();
+    let told = Arc::clone(&listener);
+    opening.spawn(async move {
+        match way {
+            Way::Ssh(plan) => open_ssh(*plan, vault, cols, rows, prompts, &told).await,
+            Way::Telnet(config) => open_telnet(*config, cols, rows).await,
+        }
+    });
+    let opened = opening.join_next().await.and_then(Result::ok);
+    let (shell, mut output) =
+        opened.ok_or_else(|| MobileError::Connection("The connection ended unexpectedly".into()))??;
     let screen = Arc::new(Screen {
         terminal: Mutex::new(Terminal::new(cols, rows)),
         announced: AtomicBool::new(false),
