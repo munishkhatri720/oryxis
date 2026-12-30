@@ -64,7 +64,7 @@ class SessionService : Service() {
             combine(model.live, model.signingIn, model.settings.liveMode, screenLocked(), ::Shown)
                 // Only the newest, and not more often than the system draws it.
                 .conflate().collect { now ->
-                    if (now.live.connections > 0 || now.signIn != null || now.live.lost != null || now.live.copied != null) {
+                    if (now.live.connections > 0 || now.live.copying != null || now.signIn != null || now.live.lost != null || now.live.copied != null) {
                         getSystemService(NotificationManager::class.java).notify(NOTIFICATION, notification(now))
                         delay(UPDATE_MILLIS)
                     } else {

@@ -448,6 +448,8 @@ pub(crate) fn is_portable_setting(key: &str) -> bool {
         // undecryptable bytes. Local state like `pinned_tabs`, not a
         // preference worth carrying.
         "files_recent_folders",
+        // Sealed as well, and measured again in a moment.
+        "storage_usage",
     ];
     if DENY_EXACT.contains(&key) || DENY_SECURITY.contains(&key) {
         return false;

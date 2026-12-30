@@ -1,0 +1,30 @@
+[package]
+name = "oryxis-s3"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+description = "S3 object storage: buckets, objects and transfers, for the Android app"
+
+[dependencies]
+bytes = "1"
+base64 = { workspace = true }
+chrono = { workspace = true }
+hex = { workspace = true }
+hmac = "0.13"
+http-body = "1"
+# What a batch of deletions is checked with: the one digest that every
+# provider takes there.
+md-5 = "0.11"
+quick-xml = "0.41"
+# As everywhere in the app: the system checks the certificates.
+reqwest = { version = "0.13", features = ["rustls"], default-features = false }
+serde_json = { workspace = true }
+sha2 = "0.11"
+thiserror = { workspace = true }
+tokio = { workspace = true }
+url = "2"
+zeroize = { workspace = true }
+
+[dev-dependencies]
+axum = "0.8"
+tempfile = "3"

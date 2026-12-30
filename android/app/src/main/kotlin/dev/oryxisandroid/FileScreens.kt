@@ -5,6 +5,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -230,7 +231,7 @@ private fun AddMenu(browser: Browser, model: AppModel, onNewDirectory: () -> Uni
 /** What is selected, and what to do with it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SelectionTop(
+internal fun SelectionTop(
     count: Int,
     onClose: () -> Unit,
     onAll: () -> Unit,
@@ -299,7 +300,10 @@ private fun DirectoryList(
     val place = rememberLazyListState()
     LaunchedEffect(directory.path) { place.scrollToItem(0) }
 
-    Path(directory.path) { browser.open(it) }
+    val names = directory.path.split('/').filter { it.isNotEmpty() }
+    Path(names, R.drawable.ic_server, stringResource(R.string.top_folder)) {
+        browser.open("/" + names.take(it).joinToString("/"))
+    }
     LazyColumn(Modifier.fillMaxSize(), place, PaddingValues(bottom = Space.button)) {
         // A server may list a name twice, so the name is no key.
         items(files) { file ->
@@ -324,22 +328,22 @@ private fun DirectoryList(
     }
 }
 
-/** Where this is: every folder on the way here leads back to itself. */
+/** Where this is: every folder on the way here leads back to itself.
+ *  [onOpen] is told how many of [names] lead to it. */
 @Composable
-private fun Path(path: String, onOpen: (String) -> Unit) {
-    val names = path.split('/').filter { it.isNotEmpty() }
+internal fun Path(names: List<String>, @DrawableRes top: Int, topName: String, onOpen: (Int) -> Unit) {
     val scroll = rememberScrollState()
     // The end of a long one is what tells folders apart.
-    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    LaunchedEffect(names, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = Space.small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val step = Modifier.heightIn(min = 48.dp).widthIn(min = 40.dp)
-        Box(step.clip(MaterialTheme.shapes.small).clickable { onOpen("/") }, Alignment.Center) {
+        Box(step.clip(MaterialTheme.shapes.small).clickable { onOpen(0) }, Alignment.Center) {
             Glyph(
-                R.drawable.ic_server, stringResource(R.string.top_folder), 20.dp,
+                top, topName, 20.dp,
                 if (names.isEmpty()) colors.primary else colors.onSurfaceVariant,
             )
         }
@@ -348,7 +352,7 @@ private fun Path(path: String, onOpen: (String) -> Unit) {
             val here = at == names.lastIndex
             Box(
                 step.clip(MaterialTheme.shapes.small)
-                    .clickable(enabled = !here) { onOpen("/" + names.take(at + 1).joinToString("/")) }
+                    .clickable(enabled = !here) { onOpen(at + 1) }
                     .padding(horizontal = 6.dp),
                 Alignment.Center,
             ) {
@@ -375,8 +379,11 @@ private val pictures = listOf(
 private fun pictureOf(file: RemoteFile) = when (file.kind) {
     FileKind.DIRECTORY -> R.drawable.ic_folder_full
     FileKind.LINK -> R.drawable.ic_link
-    else -> pictures[file.name.substringAfterLast('.', "").lowercase()] ?: R.drawable.ic_file
+    else -> pictureOf(file.name)
 }
+
+@DrawableRes
+internal fun pictureOf(name: String) = pictures[name.substringAfterLast('.', "").lowercase()] ?: R.drawable.ic_file
 
 @Composable
 private fun FileRow(
@@ -391,7 +398,6 @@ private fun FileRow(
     onDownload: () -> Unit,
 ) {
     val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
     val folder = file.kind == FileKind.DIRECTORY
     val details = listOfNotNull(
         if (file.kind == FileKind.LINK) stringResource(R.string.link) else null,
@@ -404,6 +410,40 @@ private fun FileRow(
         },
         file.mode?.let(::modeText),
     )
+    val entries = buildList {
+        if (file.kind != FileKind.OTHER) {
+            add(MenuEntry(R.string.download, R.drawable.ic_download, act = onDownload))
+            add(MenuEntry(R.string.copy, R.drawable.ic_copy, act = onCopy))
+        }
+        add(MenuEntry(R.string.select, R.drawable.ic_select, act = onSelect))
+        add(MenuEntry(R.string.rename, R.drawable.ic_edit) { onAsk(Asking.Rename(path, file)) })
+        // A link has no mode of its own: this would change the file behind it.
+        if (file.mode != null && file.kind != FileKind.LINK) {
+            add(MenuEntry(R.string.permissions, R.drawable.ic_lock) { onAsk(Asking.Mode(path, file)) })
+        }
+        add(MenuEntry(R.string.delete, R.drawable.ic_delete, isDanger = true) { onAsk(Asking.Delete(path, listOf(file))) })
+    }
+    FileRow(
+        file.name, pictureOf(file), folder, details.joinToString(" · "), selected, onSelect,
+        onOpen.takeIf { folder || file.kind == FileKind.LINK }, entries,
+    )
+}
+
+/** A file or a folder, on a host or in a storage. */
+@Composable
+internal fun FileRow(
+    name: String,
+    @DrawableRes icon: Int,
+    folder: Boolean,
+    details: String,
+    /** `null` while nothing is being selected. */
+    selected: Boolean?,
+    onSelect: () -> Unit,
+    /** What a tap does; without it, it opens the menu. */
+    onOpen: (() -> Unit)?,
+    entries: List<MenuEntry>,
+) {
+    var open by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier
@@ -414,7 +454,7 @@ private fun FileRow(
                 onClick = {
                     when {
                         selected != null -> onSelect()
-                        folder || file.kind == FileKind.LINK -> onOpen()
+                        onOpen != null -> onOpen()
                         else -> open = true
                     }
                 },
@@ -425,13 +465,13 @@ private fun FileRow(
         Alignment.CenterVertically,
     ) {
         IconTile(
-            pictureOf(file),
+            icon,
             if (folder) colors.primaryContainer else colors.surfaceContainerHigh,
             if (folder) colors.primary else colors.onSurfaceVariant,
         )
         Column(Modifier.weight(1f)) {
-            Text(file.name, style = MaterialTheme.typography.bodyLarge)
-            Text(details.joinToString(" · "), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            Text(name, style = MaterialTheme.typography.bodyLarge)
+            Text(details, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         if (selected != null) {
             Checkbox(selected, { onSelect() })
@@ -439,30 +479,11 @@ private fun FileRow(
             Box {
                 IconButton({ open = true }) {
                     Icon(
-                        Icons.Filled.MoreVert, stringResource(R.string.actions_for, file.name),
+                        Icons.Filled.MoreVert, stringResource(R.string.actions_for, name),
                         tint = colors.onSurfaceVariant,
                     )
                 }
-                EntryMenu(
-                    buildList {
-                        if (file.kind != FileKind.OTHER) {
-                            add(MenuEntry(R.string.download, R.drawable.ic_download, act = onDownload))
-                            add(MenuEntry(R.string.copy, R.drawable.ic_copy, act = onCopy))
-                        }
-                        add(MenuEntry(R.string.select, R.drawable.ic_select, act = onSelect))
-                        add(MenuEntry(R.string.rename, R.drawable.ic_edit) { onAsk(Asking.Rename(path, file)) })
-                        // A link has no mode of its own: this would change the file behind it.
-                        if (file.mode != null && file.kind != FileKind.LINK) {
-                            add(MenuEntry(R.string.permissions, R.drawable.ic_lock) { onAsk(Asking.Mode(path, file)) })
-                        }
-                        add(
-                            MenuEntry(R.string.delete, R.drawable.ic_delete, isDanger = true) {
-                                onAsk(Asking.Delete(path, listOf(file)))
-                            },
-                        )
-                    },
-                    open,
-                ) { open = false }
+                EntryMenu(entries, open) { open = false }
             }
         }
     }
@@ -522,7 +543,7 @@ private fun Ask(asking: Asking, browser: Browser, path: String, onDeleted: () ->
 }
 
 @Composable
-private fun TextDialog(
+internal fun TextDialog(
     title: Int,
     label: Int,
     initial: String,
@@ -583,29 +604,34 @@ private fun ModeDialog(file: RemoteFile, onClose: () -> Unit, onDone: (UInt) -> 
 
 /** What was copied, for as long as it can be pasted. */
 @Composable
-private fun PasteBar(copied: Copied, open: Boolean, onPaste: () -> Unit, onForget: () -> Unit) = Row(
+private fun PasteBar(copied: Copied, open: Boolean, onPaste: () -> Unit, onForget: () -> Unit) {
+    val count = copied.files.size
+    val host = copied.browser.host.label
+    PasteBar(
+        copied.files.singleOrNull()?.let { stringResource(R.string.copied_one, it.name, host) }
+            ?: pluralStringResource(R.plurals.copied_items, count, count, host),
+        stringResource(R.string.paste_hint), onForget,
+    ) { TextButton(onPaste, enabled = open) { Text(stringResource(R.string.paste)) } }
+}
+
+@Composable
+internal fun PasteBar(title: String, hint: String, onForget: () -> Unit, actions: @Composable () -> Unit) = Row(
     Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(start = Space.page),
     Arrangement.spacedBy(Space.gap),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    val count = copied.files.size
     Glyph(R.drawable.ic_paste)
     Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
-        val host = copied.browser.host.label
-        Text(
-            copied.files.singleOrNull()?.let { stringResource(R.string.copied_one, it.name, host) }
-                ?: pluralStringResource(R.plurals.copied_items, count, count, host),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        Text(stringResource(R.string.paste_hint), style = MaterialTheme.typography.bodySmall)
+        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(hint, style = MaterialTheme.typography.bodySmall)
     }
-    TextButton(onPaste, enabled = open) { Text(stringResource(R.string.paste)) }
+    actions()
     IconButton(onForget) { Icon(Icons.Filled.Close, stringResource(R.string.cancel)) }
 }
 
 @Composable
-private fun Transfers(browser: Browser) {
-    val transfers by browser.transfers.collectAsStateWithLifecycle()
+internal fun Transfers(queue: TransferQueue) {
+    val transfers by queue.transfers.collectAsStateWithLifecycle()
     if (transfers.isEmpty()) return
     var open by rememberSaveable { mutableStateOf(true) }
     val turn by animateFloatAsState(if (open) 0f else 180f)
@@ -628,29 +654,23 @@ private fun Transfers(browser: Browser) {
                 Modifier.weight(1f), MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
                 overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
             )
-            TextButton({ browser.clearDone() }) { Text(stringResource(R.string.clear_done)) }
+            TextButton({ queue.clearDone() }) { Text(stringResource(R.string.clear_done)) }
             Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.rotate(turn))
         }
         // Little room is left to the files when a phone is held sideways.
         AnimatedVisibility(open) {
             LazyColumn(Modifier.heightIn(max = if (isLow()) 96.dp else 220.dp)) {
-                items(transfers) { TransferRow(it, browser) }
+                items(transfers) { TransferRow(it, queue) }
             }
         }
     }
 }
 
 @Composable
-private fun TransferRow(transfer: Transfer, browser: Browser) {
+private fun TransferRow(transfer: Transfer, queue: TransferQueue) {
     val context = LocalContext.current
     val status by transfer.status.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
-    val (icon, name) = when {
-        transfer.source != null ->
-            R.drawable.ic_copy to stringResource(R.string.copying, transfer.name, transfer.source.browser.host.label)
-        transfer.upload -> R.drawable.ic_upload to stringResource(R.string.uploading, transfer.name)
-        else -> R.drawable.ic_download to stringResource(R.string.downloading, transfer.name)
-    }
     Row(
         Modifier.padding(start = Space.page, end = 4.dp), Arrangement.spacedBy(Space.gap), Alignment.CenterVertically,
     ) {
@@ -658,11 +678,11 @@ private fun TransferRow(transfer: Transfer, browser: Browser) {
             Transfer.Status.Done -> R.drawable.ic_check to colors.primary
             is Transfer.Status.Failed -> R.drawable.ic_warning to colors.error
             Transfer.Status.Exists -> R.drawable.ic_warning to colors.tertiary
-            else -> icon to colors.onSurfaceVariant
+            else -> transfer.icon to colors.onSurfaceVariant
         }
         Glyph(sign, size = 20.dp, tint = tint)
         Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(transfer.title(context), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             val line = @Composable { text: String, color: Color ->
                 Text(text, color = color, style = MaterialTheme.typography.bodySmall)
             }
@@ -677,17 +697,25 @@ private fun TransferRow(transfer: Transfer, browser: Browser) {
                     val files = if (now.count > 0) pluralStringResource(R.plurals.files_of, now.count, now.files, now.count) else null
                     line(listOfNotNull(far, files).joinToString(" · "), colors.onSurfaceVariant)
                 }
+                is Transfer.Status.Working -> {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
+                    val count = now.objects.toInt()
+                    line(
+                        if (count == 0) stringResource(R.string.storage_working) else pluralStringResource(R.plurals.objects, count, count),
+                        colors.onSurfaceVariant,
+                    )
+                }
                 Transfer.Status.Done -> line(stringResource(R.string.transfer_done), colors.onSurfaceVariant)
                 is Transfer.Status.Failed -> line(now.error, colors.error)
                 Transfer.Status.Exists -> line(stringResource(R.string.exists_there), colors.tertiary)
             }
         }
         if (status is Transfer.Status.Failed) {
-            TextButton({ browser.start(transfer, replace = false) }) { Text(stringResource(R.string.retry)) }
+            TextButton({ queue.start(transfer, replace = false) }) { Text(stringResource(R.string.retry)) }
         }
         if (status == Transfer.Status.Exists) {
-            TextButton({ browser.start(transfer, replace = true) }) { Text(stringResource(R.string.replace)) }
+            TextButton({ queue.start(transfer, replace = true) }) { Text(stringResource(R.string.replace)) }
         }
-        IconButton({ browser.drop(transfer) }) { Glyph(R.drawable.ic_close, stringResource(R.string.cancel), 20.dp) }
+        IconButton({ queue.drop(transfer) }) { Glyph(R.drawable.ic_close, stringResource(R.string.cancel), 20.dp) }
     }
 }

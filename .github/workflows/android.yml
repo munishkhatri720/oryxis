@@ -16,6 +16,7 @@ on:
       - "crates/oryxis-core/**"
       - "crates/oryxis-oauth/**"
       - "crates/oryxis-relay/**"
+      - "crates/oryxis-s3/**"
       - "crates/oryxis-ssh/**"
       - "crates/oryxis-sync/**"
       - "crates/oryxis-vault/**"

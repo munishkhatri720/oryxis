@@ -466,6 +466,7 @@ pub(crate) fn decrypt_with_key(data: &[u8], key: &[u8]) -> Result<Vec<u8>, Vault
 pub const ENCRYPTED_SETTING_KEYS: &[&str] = &[
     "ai_api_key",
     "files_recent_folders",
+    "storage_usage",
     "sync_sftp_passphrase",
     "sync_webdav_password",
     "sync_onedrive_grant",
