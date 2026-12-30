@@ -122,7 +122,9 @@ class ScreenLock(private val context: Context) {
             return Opened.Lost
         } catch (e: Exception) {
             if (!isExpected(e)) throw e
-            return Opened.Failed
+            // Not every version says it that plainly. The system deletes
+            // these keys together with the lock.
+            return if (key.isAvailable()) Opened.Failed else Opened.Lost
         }
     }
 

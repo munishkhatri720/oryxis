@@ -1405,10 +1405,14 @@ class AppTest {
 
         // The screen lock was removed: only a new start is left, after a yes.
         lock()
-        phone.isGone = true
+        // As Android 10 tells it: only something fails, and there is no lock.
+        phone.fails = true
+        phone.hasLock = false
         tap("Unlock")
         waitFor("the loss") { model.lastOpening.value == ScreenLock.Opened.Lost && !model.ui.value.busy }
         picture("17-lost")
+        phone.fails = false
+        phone.hasLock = true
         tap("Start with an empty vault")
         tap("Cancel")
         assertEquals(Phase.Locked, model.ui.value.phase)
@@ -1417,7 +1421,6 @@ class AppTest {
         tap("Delete")
         waitFor("the restore") { model.ui.value.phase == Phase.Create && model.ui.value.page == Page.Restore }
         goBack()
-        phone.isGone = false
         tap("Create")
         waitFor("a new vault") { model.ui.value.phase == Phase.Open && !model.ui.value.busy }
         assertTrue(model.ui.value.library.hosts.isEmpty())
