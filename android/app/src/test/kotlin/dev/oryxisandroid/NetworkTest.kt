@@ -7,10 +7,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -25,6 +27,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import java.time.Duration
 import kotlin.concurrent.thread
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -40,6 +43,7 @@ import org.robolectric.annotation.GraphicsMode
 import uniffi.oryxis_mobile.HostAuth
 import uniffi.oryxis_mobile.HostDraft
 import uniffi.oryxis_mobile.KeyKind
+import uniffi.oryxis_mobile.LoginPage
 
 /** A web service of one kind of answer, on this computer. */
 private class Played(port: Int, private val answer: (request: String) -> Pair<Int, String>) : AutoCloseable {
@@ -217,7 +221,7 @@ class NetworkTest {
         assertTrue(notice.timeoutAfter in 14_300_000L..14_400_000L)
         assertEquals(listOf("Copy link", "Stop sharing"), notice.actions.map { it.title.toString() })
 
-        app.onNodeWithContentDescription("Extend").performScrollTo().performClick()
+        app.onNodeWithText("Extend").performScrollTo().performClick()
         tap("1 hour longer")
         waitFor("the later end") { sharing.state.value.seen!!.shares.single().secondsLeft > 17_000u }
 
@@ -286,5 +290,141 @@ class NetworkTest {
             waitFor("no program") { sharing.state.value.seen!!.tool == null }
             assertFalse(home.resolve(".oryxis-shares").exists())
         }
+    }
+
+    /** A tailnet as the API describes it; [web] is the address of one device. */
+    private fun tailnet(web: String) = """{"devices": [
+        {"addresses": ["$web", "fd7a:115c:a1e0::1"], "id": "1", "nodeId": "nWeb", "name": "web.tail1234.ts.net",
+         "hostname": "web", "os": "linux", "distro": {"Name": "debian"}, "user": "ana@example.com",
+         "tags": ["tag:server"], "connectedToControl": true},
+        {"addresses": ["100.101.102.104"], "id": "2", "nodeId": "nNas", "name": "nas.tail1234.ts.net",
+         "hostname": "nas", "os": "linux", "user": "ana@example.com", "connectedToControl": false,
+         "lastSeen": "${java.time.Instant.now().minusSeconds(3 * 3600)}"},
+        {"addresses": ["100.101.102.105"], "id": "3", "nodeId": "nMac", "name": "studio.tail1234.ts.net",
+         "hostname": "Studio", "os": "macOS", "user": "ana@example.com", "connectedToControl": true},
+        {"addresses": ["100.101.102.106"], "id": "4", "nodeId": "nPc", "name": "office.tail1234.ts.net",
+         "hostname": "OFFICE", "os": "windows", "user": "ben@example.com", "connectedToControl": true}
+    ]}"""
+
+    private val tailnet get() = (model.ui.value.page as Page.Tailscale).tailnet
+
+    private fun openTailscale() {
+        app.onNodeWithContentDescription("More").performClick()
+        tap("Tailscale")
+        waitFor("the page") { tailnet.connected != null && !tailnet.busy }
+    }
+
+    @Test
+    fun aTailnetBecomesHosts() {
+        createVault()
+        val asked = java.util.Collections.synchronizedList(ArrayList<String>())
+        var web = "100.101.102.103"
+        val server = Played(47856) { request ->
+            asked += request
+            when {
+                "POST /api/v2/oauth/token" in request ->
+                    if ("client_secret=tskey-client-good" in request) 200 to """{"access_token": "short-lived"}"""
+                    else 401 to """{"message": "API token invalid"}"""
+                "Bearer short-lived" in request -> 200 to tailnet(web)
+                else -> 401 to """{"message": "API token invalid"}"""
+            }
+        }
+        server.use {
+            openTailscale()
+            picture("54-tailscale-connect")
+            assertTrue(asked.isEmpty())
+            type("Client ID", "k123")
+            type("Client secret", "tskey-client-bad")
+            tap("Connect")
+            waitFor("the refusal") { tailnet.error != null && !tailnet.busy }
+            assertFalse("tskey" in tailnet.error!!)
+            light(true)
+            picture("54-tailscale-refused-light")
+            light(false)
+            type("Client secret", "tskey-client-good")
+            tap("Connect")
+            waitFor("the devices") { tailnet.devices?.size == 4 }
+
+            type("Search", "tag:server")
+            app.waitForIdle()
+            app.onAllNodesWithText("nas").assertCountEquals(0)
+            app.onNodeWithText("web").performClick()
+            app.onNodeWithContentDescription("Clear the search").performClick()
+            app.waitForIdle()
+            app.onNodeWithText("nas").performClick()
+            picture("55-tailnet")
+            light(true)
+            picture("55-tailnet-light")
+            light(false)
+            tap("Add 2 hosts")
+            app.waitForIdle()
+            type("Log in as", "root")
+            scrollTo("Use the MagicDNS name").performClick()
+            picture("56-tailnet-add")
+            tap("Add 2 hosts")
+            waitFor("the hosts") { model.ui.value.library.hosts.size == 2 && model.ui.value.page == null }
+            val hosts = model.ui.value.library.hosts.associateBy { it.label }
+            assertEquals("100.101.102.103", hosts["web"]!!.hostname)
+            assertEquals("root", hosts["web"]!!.username)
+            assertEquals("debian", hosts["web"]!!.brand!!.icon)
+
+            // Later the device has another address: told, and only changed after a yes.
+            web = "100.99.1.1"
+            openTailscale()
+            waitFor("the devices") { tailnet.devices?.size == 4 }
+            app.onNodeWithText("1 host has an address that its device no longer uses.").assertExists()
+            picture("57-tailnet-moved")
+            tap("Update")
+            app.waitForIdle()
+            app.onNodeWithText("100.101.102.103 → 100.99.1.1").assertExists()
+            picture("57-tailnet-question")
+            assertEquals("100.101.102.103", model.ui.value.library.hosts.single { it.label == "web" }.hostname)
+            tap("Update")
+            waitFor("the address") { model.ui.value.library.hosts.single { it.label == "web" }.hostname == "100.99.1.1" }
+
+            openTailscale()
+            waitFor("the devices") { tailnet.devices?.size == 4 }
+            app.onAllNodesWithContentDescription("More").onLast().performClick()
+            tap("Forget the access")
+            app.waitForIdle()
+            tap("Forget")
+            waitFor("the form") { tailnet.connected == false && !tailnet.busy }
+            assertEquals(2, model.ui.value.library.hosts.size)
+        }
+    }
+
+    @Test
+    fun aLoginPageIsOpenedOnlyByATap() {
+        createVault()
+        val url = "https://login.tailscale.com/a/1234abcd"
+        val text = "Tailscale SSH requires an additional check.\nTo authenticate, visit: $url"
+        val waiting = kotlinx.coroutines.MainScope().launch {
+            model.loginPage(LoginPage("Web server", "web.tail1234.ts.net", url, "login.tailscale.com", text))
+        }
+        waitFor("the question") { model.ui.value.question is Question.LoginPage }
+        picture("58-login-page")
+        light(true)
+        picture("58-login-page-light")
+        val opened = shadowOf(app.activity.application)
+        assertNull(opened.nextStartedActivity)
+        tap("Open the page")
+        assertEquals(url, opened.nextStartedActivity.dataString)
+        // It stays until the server has decided, which cancels the question.
+        assertTrue(model.ui.value.question is Question.LoginPage)
+        app.runOnUiThread { waiting.cancel() }
+        waitFor("no question") { model.ui.value.question == null }
+    }
+
+    @Test
+    fun aHostInATailnetAsksForTheVpn() {
+        createVault()
+        // No such name: the dial fails at once.
+        host("Web server", "localhost.ts.net", 9, "root", null)
+        tap("Web server")
+        waitFor("the end") { model.ui.value.current?.status?.value is Tab.Status.Ended }
+        app.onNodeWithText("This address belongs to a tailnet, and no VPN is on. Is Tailscale connected?").assertExists()
+        // Tailscale is not installed here.
+        app.onAllNodesWithText("Open Tailscale").assertCountEquals(0)
+        picture("59-vpn-hint")
     }
 }

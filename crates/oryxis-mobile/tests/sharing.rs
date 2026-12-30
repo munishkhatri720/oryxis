@@ -248,7 +248,7 @@ async fn a_share_whose_watcher_was_killed_ends_at_the_next_look() {
     let parent = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
     let parent = parent.rsplit_once(") ").unwrap().1.split(' ').nth(1).unwrap().to_owned();
     let above = std::fs::read(format!("/proc/{parent}/cmdline")).unwrap();
-    assert!(String::from_utf8_lossy(&above).starts_with("timeout\0604800\0"));
+    assert!(String::from_utf8_lossy(&above).starts_with("timeout\x00604800\0"));
     assert!(sharing.look().await.unwrap().shares.is_empty());
     assert!(!runs(&pid));
 }

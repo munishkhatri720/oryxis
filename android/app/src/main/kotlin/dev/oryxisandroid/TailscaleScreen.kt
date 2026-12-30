@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -27,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -106,6 +106,7 @@ private fun ConnectTailnet(tailnet: Tailnet, ui: UiState, model: AppModel, onBac
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Devices(tailnet: Tailnet, ui: UiState, model: AppModel, onBack: () -> Unit, onAdd: () -> Unit) {
     BackHandler(onBack = onBack)
@@ -143,7 +144,7 @@ private fun Devices(tailnet: Tailnet, ui: UiState, model: AppModel, onBack: () -
                 ) {
                     Button(onAdd, Modifier.widthIn(max = Space.widest).fillMaxWidth().heightIn(min = 52.dp)) {
                         val count = tailnet.chosen.size
-                        Text(pluralStringResource(R.plurals.import_hosts, count, count), style = MaterialTheme.typography.titleMedium)
+                        Text(pluralStringResource(R.plurals.add_devices, count, count), style = MaterialTheme.typography.titleMedium)
                     }
                 }
             }
@@ -266,7 +267,7 @@ private fun AddDevices(tailnet: Tailnet, ui: UiState, model: AppModel, onBack: (
     var byName by remember { mutableStateOf(true) }
     val chosen = tailnet.devices.orEmpty().filter { it.id in tailnet.chosen }
     Form(
-        R.string.tailscale, ui, onBack, pluralStringResource(R.plurals.import_hosts, chosen.size, chosen.size), chosen.isNotEmpty(),
+        R.string.tailscale, ui, onBack, pluralStringResource(R.plurals.add_devices, chosen.size, chosen.size), chosen.isNotEmpty(),
         { model.addHosts(chosen, TailnetHosts(user, key, byName)) },
     ) {
         RowGroup {

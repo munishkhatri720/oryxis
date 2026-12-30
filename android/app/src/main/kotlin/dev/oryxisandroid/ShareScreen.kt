@@ -165,12 +165,16 @@ private fun Active(share: Share, state: Sharing.State, sharing: Sharing, enabled
             Text(share.target, style = MaterialTheme.typography.titleMedium)
             Hint(stringResource(R.string.share_left, DateUtils.formatElapsedTime(left)))
         }
-        MoreMenu(
-            listOf(15 to R.string.more_15_minutes, 60 to R.string.more_hour, 240 to R.string.more_4_hours).map { (minutes, name) ->
-                MenuEntry(name, R.drawable.ic_timer) { if (enabled) sharing.extend(share.id, minutes * 60) }
-            },
-            stringResource(R.string.share_longer),
-        )
+        var longer by remember { mutableStateOf(false) }
+        Box {
+            SideButton(R.string.share_longer, R.drawable.ic_timer, enabled) { longer = true }
+            EntryMenu(
+                listOf(15 to R.string.more_15_minutes, 60 to R.string.more_hour, 240 to R.string.more_4_hours).map { (minutes, name) ->
+                    MenuEntry(name, R.drawable.ic_timer) { sharing.extend(share.id, minutes * 60) }
+                },
+                longer,
+            ) { longer = false }
+        }
     }
     val link = share.link
     if (link == null) {
@@ -179,7 +183,7 @@ private fun Active(share: Share, state: Sharing.State, sharing: Sharing, enabled
         SelectionContainer { Text(link, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium) }
         var code by remember { mutableStateOf(false) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
-            SideButton(R.string.copy_link, R.drawable.ic_copy) { model.copy(link) }
+            SideButton(R.string.share_copy, R.drawable.ic_copy) { model.copy(link) }
             SideButton(R.string.share_link, R.drawable.ic_link) {
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
                 try {
@@ -257,7 +261,7 @@ private fun Choose(services: List<ListeningService>, choosing: Choosing) {
         }
         if (choosing.minutes == null) {
             Field(
-                stringResource(R.string.minutes), choosing.typedMinutes, keyboard = KeyboardType.Number,
+                stringResource(R.string.share_minutes), choosing.typedMinutes, keyboard = KeyboardType.Number,
                 help = stringResource(R.string.up_to_a_week),
             ) { choosing.typedMinutes = it }
         }

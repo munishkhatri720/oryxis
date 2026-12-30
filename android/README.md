@@ -15,7 +15,8 @@ copying between hosts; local, remote and SOCKS port forwards. Shells over SSH,
 Mosh or Telnet; remote desktops over VNC and RDP, directly or through an SSH
 host; live numbers of a server; per-host startup command, variables, agent
 forwarding and proxy; the desktop's terminal themes; snippets with variables,
-on several shells at once; hosts from an `~/.ssh/config`. Open connections and
+on several shells at once; hosts from an `~/.ssh/config` or a tailnet; a
+service of a server shared for a while through `cloudflared`. Open connections and
 copies show around the camera, on phones that do that.
 
 ## Install
@@ -110,6 +111,54 @@ from one to the other. Files and port forwards of the host run over SSH.
 certificate has to be one that a public authority signed, unless the host is
 set to accept any. That exception is never synced. Telnet has no files, no
 port forwards and no jump hosts.
+
+## Sharing a service
+
+*Share a service* in a host's menu puts one port of that server on the
+internet for a while: pick one that listens there or type an address, choose
+how long, and send the link or show it as a QR code. The server runs
+Cloudflare's `cloudflared` for it (a "quick tunnel" to an address under
+`trycloudflare.com`); no Cloudflare account is needed. If the program is
+missing, the app shows how to install it, or has the server download it into
+`~/.oryxis-shares/` after a yes, and uses it only if it matches the checksum
+published with the release.
+
+* Anyone with the link reaches the service, and Cloudflare carries the
+  traffic. Quick tunnels are meant for tests and come without a guarantee.
+* The end is kept by the server itself, also when the phone is off. It can
+  be moved, which keeps the link. No share lasts longer than a week without
+  being started again.
+* The page lists every share of the login user on that server, whichever
+  device started it. A restart of the server ends them all. So does a logout
+  where systemd is set to end what a user leaves running
+  (`KillUserProcesses=yes`; Debian, Ubuntu and Fedora leave it off).
+* A tunnel under a domain of your own is made in Cloudflare's dashboard, not
+  here.
+
+## Tailscale
+
+*Tailscale* behind the three dots lists the devices of a tailnet and adds the
+chosen ones as hosts. It only reads the list: to reach the devices, the phone
+needs the Tailscale app, connected. When a host with a tailnet address (100.64.0.0/10,
+`fd7a:115c:a1e0::/48` or `*.ts.net`) cannot be reached and no VPN is on, the app
+says so and offers to open Tailscale.
+
+The list needs a credential, which stays encrypted in the vault on the phone
+and is never synced or exported. With the least rights:
+
+1. In Tailscale's admin console open *Settings*, *Trust credentials* and add an
+   OAuth credential (this takes an Owner, Admin, Network admin or IT admin).
+2. Give it one scope: *Devices*, *Core*, *Read* (`devices:core:read`). It needs
+   no tags.
+3. Copy the client ID and the secret into the app. The secret is shown once.
+
+It does not expire; revoke it on the same page. An API access token (*Settings*,
+*Keys*) works too, but has all the rights of the person who made it and ends
+after at most 90 days.
+
+**Tailscale SSH** needs no key or password: a host that is added in this app
+tries that first. Where the tailnet's policy asks for a check, the app shows the page
+to log in on; a tap opens it, and the shell opens once Tailscale is content.
 
 ## Build
 

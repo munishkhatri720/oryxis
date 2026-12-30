@@ -595,7 +595,7 @@
     <string name="more_15_minutes">15 minutes longer</string>
     <string name="more_hour">1 hour longer</string>
     <string name="more_4_hours">4 hours longer</string>
-    <string name="copy_link">Copy link</string>
+    <string name="share_copy">Copy link</string>
     <string name="share_link">Send</string>
     <string name="qr_code">QR code</string>
     <string name="hide_code">Hide code</string>
@@ -615,7 +615,7 @@
     <string name="hours_4">4 hours</string>
     <string name="hours_24">24 hours</string>
     <string name="other_time">Other</string>
-    <string name="minutes">Minutes</string>
+    <string name="share_minutes">Minutes</string>
     <string name="up_to_a_week">Up to 10080, which is a week</string>
     <string name="share_end_text">The server ends it by itself, even when this phone is off. You can extend it, and the link stays the same.</string>
     <string name="share_warning">Anyone who has the link reaches the service from the internet, without a password unless the service asks for one. Cloudflare carries the traffic and can read it. These tunnels are free and for temporary use: Cloudflare gives no guarantee for them.</string>
@@ -652,8 +652,6 @@
     <string name="access_token_text">It has all your rights in the tailnet, and ends after at most 90 days. Generate it in Tailscale\'s admin console, under Settings, Keys.</string>
     <string name="oauth_how">How to make one</string>
     <string name="open_keys">Open the page</string>
-    <string name="client_id">Client ID</string>
-    <string name="client_secret">Client secret</string>
     <string name="tailscale_kept">It is kept encrypted in the vault on this phone and is never synced.</string>
     <string name="tailnet_reading">Asking Tailscale…</string>
     <string name="tailnet_empty">No devices</string>
@@ -670,6 +668,10 @@
     <plurals name="devices_moved">
         <item quantity="one">%1$d host has an address that its device no longer uses.</item>
         <item quantity="other">%1$d hosts have an address that their device no longer uses.</item>
+    </plurals>
+    <plurals name="add_devices">
+        <item quantity="one">Add %1$d host</item>
+        <item quantity="other">Add %1$d hosts</item>
     </plurals>
     <string name="update_addresses">Update</string>
     <string name="update_question">Update the addresses?</string>

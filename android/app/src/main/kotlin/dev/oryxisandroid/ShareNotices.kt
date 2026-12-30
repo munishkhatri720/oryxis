@@ -53,7 +53,7 @@ class ShareNotices(private val context: Context, private val settings: Settings)
         if (link != null) {
             val copy = Intent(context, ShareReceiver::class.java).setIdentifier(share.id).putExtra(LINK, link)
             builder.addAction(
-                action(R.string.copy_link, R.drawable.ic_copy, PendingIntent.getBroadcast(context, 0, copy, FLAGS)),
+                action(R.string.share_copy, R.drawable.ic_copy, PendingIntent.getBroadcast(context, 0, copy, FLAGS)),
             )
         }
         // The app, not a service: it takes a login, and that the vault.
