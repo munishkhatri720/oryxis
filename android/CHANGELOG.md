@@ -3,6 +3,10 @@
 The release workflow takes the notes of a release from here: a version needs a
 heading with exactly its number.
 
+## 0.10.1
+
+- The app asks to show notifications when it is first opened, so that the island works from the start on every screen
+
 ## 0.10.0
 
 - No app password any more: Oryxis opens with your fingerprint, face or phone PIN. The phone needs a screen lock.

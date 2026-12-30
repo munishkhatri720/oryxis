@@ -89,8 +89,6 @@ fun ShareScreen(sharing: Sharing, ui: UiState, model: AppModel, onBack: () -> Un
         sharing.visible.value = true
         onStopOrDispose { sharing.visible.value = false }
     }
-    // The end of a share is told there, too.
-    AskForNotifications(model.settings)
     val seen = state.seen
     val open = state.status == Tab.Status.Open
     val idle = open && !state.busy && !state.opening

@@ -103,7 +103,6 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
     var choosing by remember { mutableStateOf(false) }
 
     BackHandler { model.show(null as Tab?) }
-    AskForNotifications(model.settings)
     val streamer = LocalStreamer.current
     LaunchedEffect(tab, session, streamer) {
         view.tab = tab
@@ -407,7 +406,7 @@ private fun SnippetSheet(
         }
     }
 
-/** Once: connections run without it, only unannounced. */
+/** At the first start, and once: connections run without it, only unannounced. */
 @Composable
 fun AskForNotifications(settings: Settings) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return

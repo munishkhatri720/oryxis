@@ -130,6 +130,8 @@ private fun Screens(ui: UiState, model: AppModel) {
 
 @Composable
 private fun OpenVault(ui: UiState, model: AppModel) {
+    // For who has the app from a version that did not ask at the first start.
+    AskForNotifications(model.settings)
     // Kept here, so a form or a shell returns to the place it left.
     var tab by rememberSaveable { mutableStateOf(Place.Hosts) }
     var over by rememberSaveable { mutableStateOf<Place?>(null) }

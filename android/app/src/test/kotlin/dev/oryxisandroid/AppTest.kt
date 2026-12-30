@@ -1,5 +1,6 @@
 package dev.oryxisandroid
 
+import android.Manifest
 import androidx.compose.ui.test.assertIsNotEnabled
 import org.junit.Assert.assertFalse
 import android.app.admin.DevicePolicyManager
@@ -1367,6 +1368,11 @@ class AppTest {
     @Test
     fun aPhoneWithoutALockGetsNoVault() {
         waitFor("the first screen") { model.ui.value.phase == Phase.Create }
+        app.waitForIdle()
+        assertEquals(
+            listOf(Manifest.permission.POST_NOTIFICATIONS),
+            shadowOf(app.activity).lastRequestedPermission?.requestedPermissions?.toList(),
+        )
         withPhone(hasLock = false)
         app.onNodeWithText("Create").assertIsNotEnabled()
         app.onNodeWithText("This phone has no screen lock", substring = true).assertExists()

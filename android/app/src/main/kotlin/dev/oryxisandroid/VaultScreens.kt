@@ -80,6 +80,7 @@ private fun GateButton(@StringRes name: Int, enabled: Boolean, onClick: () -> Un
 @Composable
 fun CreateVault(ui: UiState, model: AppModel) = Gate(R.string.create_title, ui, ui.error) {
     val activity = LocalActivity.current ?: return@Gate
+    AskForNotifications(model.settings)
     Text(
         stringResource(R.string.create_hint), color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,

@@ -79,7 +79,6 @@ fun StorageScreen(storage: Storage, model: AppModel, onLeave: () -> Unit) {
     var asking by remember { mutableStateOf<StorageAsking?>(null) }
     val back = { if (!storage.back()) onLeave() }
     BackHandler(onBack = back)
-    AskForNotifications(model.settings)
     when (val view = state.view) {
         Storage.View.Buckets -> Buckets(storage, state, onLeave) { asking = it }
         is Storage.View.Folder -> Objects(storage, view, state, model, back) { asking = it }

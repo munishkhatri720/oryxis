@@ -70,7 +70,6 @@ fun DesktopScreen(desktop: Desktop, model: AppModel) {
     val full = sideways && !controls && status == Tab.Status.Open
 
     BackHandler { model.show(null as Page?) }
-    AskForNotifications(model.settings)
     HideSystemBars(full)
     LaunchedEffect(desktop, session) {
         view.desktop = desktop

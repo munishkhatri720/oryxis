@@ -114,7 +114,6 @@ fun Files(browser: Browser, copied: Copied?, model: AppModel, onLeave: () -> Uni
             !open || !browser.back() -> onLeave()
         }
     }
-    AskForNotifications(model.settings)
     Scaffold(
         topBar = {
             if (open && selecting) {
