@@ -15,7 +15,13 @@ import uniffi.oryxis_mobile.TerminalSession
 private val noModifiers = KeyModifiers(ctrl = false, alt = false, shift = false)
 
 /** One connection: from the tap on a host until its tab is closed. */
-class Tab(val host: Host, private val onRecognized: () -> Unit, private val onCopied: (String) -> Unit) : SessionListener {
+class Tab(
+    val host: Host,
+    private val onRecognized: () -> Unit,
+    /** Where it leads on that host, when it is not the host itself. */
+    val container: ContainerShell? = null,
+    private val onCopied: (String) -> Unit,
+) : SessionListener {
     sealed interface Status {
         data object Connecting : Status
         data object Open : Status

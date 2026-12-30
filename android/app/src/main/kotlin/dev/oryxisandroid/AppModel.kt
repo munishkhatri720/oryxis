@@ -93,6 +93,7 @@ sealed interface Page {
     data class EditStorage(val account: StorageAccount?) : Page
     data class Storage(val storage: dev.oryxisandroid.Storage) : Page
     data class Monitor(val monitor: dev.oryxisandroid.Monitor) : Page
+    data class Containers(val containers: dev.oryxisandroid.Containers) : Page
     data class RunSnippet(val snippet: Snippet) : Page
     data object TerminalLook : Page
     data object SshConfig : Page
@@ -707,15 +708,21 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     }
 
     fun exportFile(to: Uri, password: String) = work {
-        val sealed = vault.exportFile(password)
+        write(to, vault.exportFile(password))
+        state.update { it.copy(page = null) }
+    }
+
+    /** The lines of a log, in a file that the person chose. */
+    fun saveText(to: Uri, text: String) = work { write(to, text.toByteArray()) }
+
+    private fun write(to: Uri, bytes: ByteArray) {
         try {
-            app.contentResolver.openOutputStream(to, "wt")?.use { it.write(sealed) } ?: throw IOException()
+            app.contentResolver.openOutputStream(to, "wt")?.use { it.write(bytes) } ?: throw IOException()
         } catch (e: Exception) {
             // Also whatever the other app throws.
             if (e !is IOException && e !is RuntimeException) throw e
             throw MobileException.Vault(e.message ?: app.getString(R.string.file_not_written))
         }
-        state.update { it.copy(page = null) }
     }
 
     fun importFile(from: Uri, password: String) = edit {
@@ -755,8 +762,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         watchNetwork(app) { state.value.tabs.forEach { it.session.value?.networkChanged() } }
     }
 
-    fun connect(host: Host) {
-        val tab = dial(host)
+    fun connect(host: Host, container: ContainerShell? = null) {
+        val tab = dial(host, container)
         state.update { it.copy(tabs = it.tabs + tab, current = tab, page = null) }
         SessionService.start(app)
     }
@@ -764,7 +771,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     fun reconnect(old: Tab) {
         // The host as it is now: it may have been edited since.
         val host = state.value.library.hosts.find { it.id == old.host.id } ?: old.host
-        val tab = dial(host)
+        val tab = dial(host, old.container)
         state.update { s -> s.copy(tabs = s.tabs.map { if (it === old) tab else it }, current = tab) }
         SessionService.start(app)
     }
@@ -824,6 +831,15 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
                     monitor.run()
                 }
             }
+        }
+    }
+
+    /** Like the monitor's, its connection is there for its page. */
+    fun containers(host: Host) = show(Page.Containers(Containers(host) { vault.containers(host.id, this) }))
+
+    init {
+        scope.launch {
+            state.map { (it.page as? Page.Containers)?.containers }.distinctUntilChanged().collectLatest { it?.run() }
         }
     }
 
@@ -949,9 +965,9 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         return desktop
     }
 
-    private fun dial(host: Host): Tab {
+    private fun dial(host: Host, container: ContainerShell?): Tab {
         lateinit var tab: Tab
-        tab = Tab(host, { changed(true) }) { text ->
+        tab = Tab(host, { changed(true) }, container) { text ->
             scope.launch {
                 // Only the shell the person is looking at may do that.
                 if (state.value.run { phase == Phase.Open && current === tab } && leftAt == null) copy(text)
@@ -960,7 +976,10 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         tab.dial = scope.launch {
             try {
                 // The view asks for its real size once it is drawn.
-                val session = withContext(Dispatchers.Default) { vault.connect(host.id, 80u, 24u, this@AppModel, tab) }
+                val session = withContext(Dispatchers.Default) {
+                    if (container == null) vault.connect(host.id, 80u, 24u, this@AppModel, tab)
+                    else vault.connectContainer(host.id, container.command, 80u, 24u, this@AppModel, tab)
+                }
                 session.setLook(colors, settings.cursor.value)
                 tab.opened(session)
                 // The host is the last one used now.

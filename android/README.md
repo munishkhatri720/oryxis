@@ -13,7 +13,8 @@ local network or a relay; encrypted `.oryxis` files. A file browser
 (SFTP) with a transfer queue, folder downloads and
 copying between hosts; local, remote and SOCKS port forwards. Shells over SSH,
 Mosh or Telnet; remote desktops over VNC and RDP, directly or through an SSH
-host; live numbers of a server; per-host startup command, variables, agent
+host; live numbers of a server; its Docker or Podman containers, with live
+logs that can be filtered; per-host startup command, variables, agent
 forwarding and proxy; the desktop's terminal themes; snippets with variables,
 on several shells at once; hosts from an `~/.ssh/config`; the buckets and files of
 your S3 object storage. Open connections and
@@ -50,6 +51,33 @@ the menu of an open one explains both. Most VNC servers do not encrypt, and the
 app asks before it uses one: choose an SSH host to go through instead. What only
 the desktop app can do: sound, shared folders, file transfer, H.264, a Remote
 Desktop Gateway, and logins with Kerberos or Microsoft Entra ID.
+
+## Containers
+
+*Containers* in the menu of a host that is reached over SSH shows what Docker,
+or Podman where there is no Docker, runs there: grouped by compose project, with
+processor and memory while the page is on the screen. It starts, stops, restarts,
+pauses and removes them, opens a shell in one as a normal tab, and shows and
+removes images and volumes. Nothing is installed on the server; the page has an
+SSH connection of its own, which ends with it.
+
+- **Rights.** The commands run as the host's user. Where Docker refuses that
+  user, the page says so and offers `sudo`, which is only ever used after that
+  tap, for as long as the page is open, and only where it asks for no password.
+  With Podman, *Use sudo* in the menu shows root's containers instead.
+- **Logs** are followed live, of one container or of a compose project as one
+  (eight containers at most). The level of a line is read from JSON, `level=`,
+  brackets and the usual formats; the lines of a stack trace belong to the line
+  before them, and a line without a level is shown as such. Filters: levels,
+  text or regular expression, text to leave out, output and error output, age
+  and number of lines. Scrolling back pauses; hold a line to select from there.
+- **Limits.** The phone keeps the newest 10 000 lines, 16 MB at most, and 8 KB
+  of a line. The filters search these, not the whole log on the server.
+- **What stays.** Logs and variables are held in memory only, until the page
+  closes or the vault locks. A log is written to a file only by *Save the shown
+  lines*, where the system's picker says. Values of variables are hidden until
+  they are tapped.
+- Podman does not tell the sizes of volumes, so they are not shown there.
 
 ## Backup and sync
 
@@ -213,6 +241,7 @@ A key with a password of its own needs `ORYXIS_KEY_PASSWORD` too.
 ```bash
 cargo test -p oryxis-mobile            # the engine, against a real sshd
 cargo test -p oryxis-s3                # object storage
+cargo test -p oryxis-mobile --test containers -- --ignored --test-threads 1  # containers, needs root and dockerd
 ./gradlew testDebugUnitTest            # the app, on this computer, against a real sshd
 ./gradlew connectedDebugAndroidTest    # the engine, on a device or emulator
 ./gradlew -Poryxis.testBuildType=release connectedReleaseAndroidTest  # the same, minified as a release
@@ -220,7 +249,7 @@ cargo test -p oryxis-s3                # object storage
 
 The local tests need real servers (`apt install openssh-server mosh openssl
 tigervnc-standalone-server xterm xrdp xdotool
-x11-utils`) and leave pictures of the screens in
+x11-utils docker.io sudo`), those of the containers also root, and leave pictures of the screens in
 `app/build/screens/`. The app's test of object storage starts a MinIO: put it on
 the `PATH` with `go install github.com/minio/minio@latest`. With one running, the
 engine is tested against it too:

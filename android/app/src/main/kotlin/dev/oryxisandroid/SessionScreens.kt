@@ -19,6 +19,9 @@ import uniffi.oryxis_mobile.Host
  *  it was connected to. */
 fun UiState.latest(host: Host) = library.hosts.find { it.id == host.id } ?: host
 
+/** The host's name, or that of the container the shell is in. */
+fun Tab.name(ui: UiState) = container?.name ?: ui.latest(host).label
+
 /** What was opened and not closed yet: shells, remote desktops and file browsers. */
 @Composable
 fun Sessions(ui: UiState, model: AppModel, onHosts: () -> Unit) =
@@ -34,7 +37,7 @@ fun Sessions(ui: UiState, model: AppModel, onHosts: () -> Unit) =
             label { stringResource(R.string.shells) }
             rows(ui.tabs) { tab, shape ->
                 val status by tab.status.collectAsStateWithLifecycle()
-                SessionRow(ui.latest(tab.host), status, shape, { model.show(tab) }) { model.close(tab) }
+                SessionRow(ui.latest(tab.host), status, shape, { model.show(tab) }, tab.name(ui)) { model.close(tab) }
             }
         }
         if (ui.desktops.isNotEmpty()) {
@@ -54,8 +57,15 @@ fun Sessions(ui: UiState, model: AppModel, onHosts: () -> Unit) =
     }
 
 @Composable
-private fun SessionRow(host: Host, status: Tab.Status, shape: Shape, onOpen: () -> Unit, onClose: () -> Unit) = ItemRow(
-    host.label,
+private fun SessionRow(
+    host: Host,
+    status: Tab.Status,
+    shape: Shape,
+    onOpen: () -> Unit,
+    name: String = host.label,
+    onClose: () -> Unit,
+) = ItemRow(
+    name,
     shape,
     icon = { HostIcon(host) },
     onClick = onOpen,

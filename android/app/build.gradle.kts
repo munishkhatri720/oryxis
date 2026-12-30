@@ -151,6 +151,7 @@ tasks.withType<Test>().configureEach {
     systemProperty("jna.library.path", workspace.resolve("target/debug").path)
     systemProperty("play_github", workspace.resolve("target/debug/examples/play_github").path)
     systemProperty("play_service", workspace.resolve("target/debug/examples/play_service").path)
+    systemProperty("docker", workspace.resolve("crates/oryxis-mobile/tests/docker.sh").path)
     environment("ORYXIS_TEST_GITHUB", "http://127.0.0.1:47853")
     environment("ORYXIS_TEST_DROPBOX", "http://127.0.0.1:47854")
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)

@@ -69,6 +69,21 @@ impl MonitorConn {
         .await
     }
 
+    /// Run a single command of a POSIX shell and read its output as it
+    /// comes. It ends with the stream; see [`super::ExecStream`].
+    /// `as_root` when the command is one of `sudo`.
+    pub async fn exec_stream(
+        &self,
+        command: &str,
+        as_root: bool,
+        open_timeout: std::time::Duration,
+    ) -> Result<super::ExecStream, SshError> {
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(SshError::Channel("connection closed".into()));
+        }
+        super::ExecStream::open_on(&self.handle, command, as_root, open_timeout).await
+    }
+
     /// Open an SFTP client on this connection, a channel of its own
     /// beside any exec, bounded by `timeout`. A closed connection answers
     /// with the channel error a dead link gets, like `exec_capture`.
