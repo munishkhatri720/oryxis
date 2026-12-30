@@ -220,7 +220,7 @@ class ContainersTest {
             waitFor("the change") { state("cache") == null }
             // Its image may say any project, also what no project is called.
             val image = docker.run("inspect", "-f", "{{.Config.Image}}", "backup").trim()
-            docker.run("create", "--name", "odd", "--label", "com.docker.compose.project=null", image)
+            docker.run("create", "--name", "odd", "--label", "com.docker.compose.project=null", image, "true")
             waitFor("both groups") { state("odd") != null }
             app.onNodeWithText("null").assertExists()
 

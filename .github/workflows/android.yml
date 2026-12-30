@@ -23,8 +23,9 @@ on:
       - ".github/workflows/android.yml"
   workflow_dispatch:
 
+# A push without an emulator run does not end the one that is going.
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[emulator]') || github.run_id }}
   cancel-in-progress: true
 
 permissions:
