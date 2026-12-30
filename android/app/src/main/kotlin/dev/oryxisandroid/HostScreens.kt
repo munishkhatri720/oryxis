@@ -143,6 +143,7 @@ private fun hostActions(host: Host, ui: UiState, model: AppModel, onDelete: () -
     if (host.protocol.overSsh) {
         add(MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(host) })
         add(MenuEntry(R.string.monitor, R.drawable.ic_monitor) { model.monitor(host) })
+        add(MenuEntry(R.string.share_service, R.drawable.ic_globe) { model.share(host) })
     }
     add(MenuEntry(R.string.edit, R.drawable.ic_edit) { model.show(Page.EditHost(host)) })
     add(MenuEntry(R.string.duplicate, R.drawable.ic_copy) { model.show(Page.EditHost(null, copyOf = host)) })
@@ -194,7 +195,7 @@ private fun HostSheet(host: Host, actions: List<MenuEntry>, onClose: () -> Unit)
 }
 
 @Composable
-private fun SearchField(query: String, onChange: (String) -> Unit) = TextField(
+fun SearchField(query: String, onChange: (String) -> Unit) = TextField(
     query,
     onChange,
     Modifier.fillMaxWidth().padding(horizontal = Space.page).padding(top = 4.dp, bottom = Space.small),

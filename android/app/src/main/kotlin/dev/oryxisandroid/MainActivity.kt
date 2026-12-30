@@ -43,6 +43,9 @@ class MainActivity : ComponentActivity() {
         if (intent.action == SHELL || intent.action == FILES) {
             intent.getStringExtra(HOST)?.let { model.goTo(it, files = intent.action == FILES) }
         }
+        if (intent.action == SHARES) {
+            intent.getStringExtra(HOST)?.let { model.goToShares(it, intent.getStringExtra(ShareNotices.STOP)) }
+        }
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val SHELL = "shell"
         const val FILES = "files"
+        const val SHARES = "shares"
         const val HOST = "host"
     }
 }

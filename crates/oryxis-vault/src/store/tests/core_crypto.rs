@@ -107,6 +107,8 @@ fn every_encrypted_field_survives_master_password_change() {
     vault
         .set_files_recent_folders(r#"["/srv/logs","/home/me"]"#)
         .unwrap();
+    vault.set_tailscale("tskey-api-secret").unwrap();
+    assert!(!vault.get_setting("tailscale").unwrap().unwrap().contains("tskey"));
 
     vault.set_user_password("the-new-master-password").unwrap();
 
@@ -156,6 +158,9 @@ fn every_encrypted_field_survives_master_password_change() {
     ] {
         assert_eq!(vault.get_sync_cloud_grant(provider).unwrap().as_deref(), Some(grant), "{provider}");
     }
+    assert_eq!(vault.get_tailscale().unwrap().as_deref(), Some("tskey-api-secret"));
+    vault.set_tailscale("").unwrap();
+    assert_eq!(vault.get_tailscale().unwrap(), None);
     assert_eq!(
         vault.get_files_recent_folders().unwrap().as_deref(),
         Some(r#"["/srv/logs","/home/me"]"#)

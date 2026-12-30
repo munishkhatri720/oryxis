@@ -53,6 +53,7 @@ import uniffi.oryxis_mobile.IdentityDraft
 import uniffi.oryxis_mobile.Key
 import uniffi.oryxis_mobile.KeyKind
 import uniffi.oryxis_mobile.KnownServer
+import uniffi.oryxis_mobile.LoginPage
 import uniffi.oryxis_mobile.LoginPrompt
 import uniffi.oryxis_mobile.MobileException
 import uniffi.oryxis_mobile.MobileVault
@@ -66,6 +67,8 @@ import uniffi.oryxis_mobile.SnippetDraft
 import uniffi.oryxis_mobile.SyncListener
 import uniffi.oryxis_mobile.SyncSettings
 import uniffi.oryxis_mobile.SyncStatus
+import uniffi.oryxis_mobile.TailnetDevice
+import uniffi.oryxis_mobile.TailnetHosts
 import uniffi.oryxis_mobile.TerminalColors
 import uniffi.oryxis_mobile.TerminalKey
 import uniffi.oryxis_mobile.isPairingLink
@@ -85,6 +88,8 @@ sealed interface Page {
     data class EditForward(val rule: Forward?) : Page
     data class Files(val browser: Browser) : Page
     data class Monitor(val monitor: dev.oryxisandroid.Monitor) : Page
+    data class Share(val sharing: Sharing) : Page
+    data class Tailscale(val tailnet: Tailnet) : Page
     data class RunSnippet(val snippet: Snippet) : Page
     data object TerminalLook : Page
     data object SshConfig : Page
@@ -111,6 +116,7 @@ sealed interface Page {
 sealed interface Question {
     data class HostKey(val prompt: HostKeyPrompt, val answer: CompletableDeferred<HostKeyDecision>) : Question
     data class Login(val prompt: LoginPrompt, val answer: CompletableDeferred<List<String>?>) : Question
+    data class LoginPage(val page: uniffi.oryxis_mobile.LoginPage, val answer: CompletableDeferred<Unit>) : Question
     data class Unencrypted(val host: Host, val answer: CompletableDeferred<Boolean>) : Question
 }
 
@@ -350,6 +356,10 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     }
 
     private fun goWhereWanted() {
+        wantedShares?.takeIf { leftAt == null && state.value.phase == Phase.Open }?.let { (id, stop) ->
+            wantedShares = null
+            state.value.library.hosts.find { it.id == id }?.let { share(it, stop) }
+        }
         val (id, files) = wanted ?: return
         if (leftAt != null || state.value.phase != Phase.Open) return
         wanted = null
@@ -770,6 +780,36 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         }
     }
 
+    // Shares of a service.
+
+    private val shareNotices = ShareNotices(app, settings)
+
+    /** [stop]: a share to end at once. */
+    fun share(host: Host, stop: String? = null) =
+        show(Page.Share(Sharing(host, stop, shareNotices) { vault.sharing(host.id, this) }))
+
+    /** From a notification: the host, and a share of it to end. */
+    private var wantedShares: Pair<String, String?>? = null
+
+    fun goToShares(hostId: String, stop: String?) {
+        wantedShares = hostId to stop
+        goWhereWanted()
+    }
+
+    init {
+        scope.launch {
+            state.map { (it.page as? Page.Share)?.sharing }.distinctUntilChanged().collectLatest { it?.run() }
+        }
+    }
+
+    // The devices of a tailnet.
+
+    fun tailscale() = show(Page.Tailscale(Tailnet(vault)))
+
+    fun addHosts(devices: List<TailnetDevice>, how: TailnetHosts) = edit { vault.addTailnetDevices(devices, how) }
+
+    fun updateHosts(devices: List<TailnetDevice>) = edit { vault.updateTailnetHosts(devices) }
+
     /** Keep files to paste, or with `null` forget them. */
     fun copyFiles(copied: Copied?) = state.update { it.copy(copied = copied) }
 
@@ -901,6 +941,8 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     override suspend fun hostKey(prompt: HostKeyPrompt): HostKeyDecision = ask { Question.HostKey(prompt, it) }
 
     override suspend fun login(prompt: LoginPrompt): List<String>? = ask { Question.Login(prompt, it) }
+
+    override suspend fun loginPage(page: LoginPage) = ask { Question.LoginPage(page, it) }
 
     private suspend fun <T> ask(question: (CompletableDeferred<T>) -> Question): T = asking.withLock {
         val answer = CompletableDeferred<T>()

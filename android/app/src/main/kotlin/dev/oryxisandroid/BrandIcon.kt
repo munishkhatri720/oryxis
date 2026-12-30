@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import uniffi.oryxis_mobile.Host
+import uniffi.oryxis_mobile.HostBrand
 import java.io.IOException
 
 private val box = Regex("""viewBox="0 0 ([\d.]+) ([\d.]+)"""")
@@ -65,15 +66,17 @@ fun brandIcon(context: Context, name: String): ImageVector? = icons.getOrPut(nam
 
 /** The host's system, on its colour; Tux before it is known. */
 @Composable
-fun HostIcon(host: Host, size: Dp = 44.dp) {
+fun HostIcon(host: Host, size: Dp = 44.dp) = BrandTile(host.brand, host.desktop != null, size)
+
+@Composable
+fun BrandTile(brand: HostBrand?, isDesktop: Boolean = false, size: Dp = 44.dp) {
     val context = LocalContext.current
-    val brand = host.brand
     val icon = remember(brand?.icon) { brandIcon(context, brand?.icon ?: "linux") }
     val color = brand?.let { Color(0xFF000000 or it.color.toLong()) } ?: MaterialTheme.colorScheme.secondaryContainer
     Box(Modifier.size(size).background(color, RoundedCornerShape(size * 0.28f)), Alignment.Center) {
         // White until it would be hard to see (a contrast under 3).
         val tint = if (color.luminance() > 0.3f) Color.Black else Color.White
-        if (brand == null && host.desktop != null) {
+        if (brand == null && isDesktop) {
             Glyph(R.drawable.ic_desktop, size = size * 0.55f, tint = MaterialTheme.colorScheme.onSecondaryContainer)
         } else if (icon != null) {
             Icon(icon, null, Modifier.size(size * 0.58f), tint)

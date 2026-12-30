@@ -19,6 +19,9 @@
     <!-- A place around the camera, from Android 16 on. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
 
+    <!-- To see whether it is there, for the button that opens it. -->
+    <queries><package android:name="com.tailscale.ipn" /></queries>
+
     <!-- No system backup: the vault leaves the device only through the
          app's own encrypted sync. -->
     <application
@@ -46,6 +49,7 @@
                 <data android:scheme="oryxis" android:host="pair" />
             </intent-filter>
         </activity>
+        <receiver android:name=".ShareReceiver" android:exported="false" />
         <service
             android:name=".SessionService"
             android:exported="false"

@@ -448,6 +448,9 @@ pub(crate) fn is_portable_setting(key: &str) -> bool {
         // undecryptable bytes. Local state like `pinned_tabs`, not a
         // preference worth carrying.
         "files_recent_folders",
+        // The access to a tailnet, sealed too: it stays on the phone it
+        // was given to.
+        "tailscale",
     ];
     if DENY_EXACT.contains(&key) || DENY_SECURITY.contains(&key) {
         return false;

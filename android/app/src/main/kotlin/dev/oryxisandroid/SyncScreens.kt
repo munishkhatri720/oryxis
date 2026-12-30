@@ -185,7 +185,7 @@ fun PairDevice(ui: UiState, model: AppModel) = Form(R.string.pair_device, ui, { 
 }
 
 @Composable
-private fun QrCode(text: String) {
+fun QrCode(text: String) {
     val code = remember(text) { QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0) }
     // Dark on light with a margin, or many scanners do not see it.
     Canvas(Modifier.background(Color.White, MaterialTheme.shapes.medium).padding(12.dp).size(220.dp)) {

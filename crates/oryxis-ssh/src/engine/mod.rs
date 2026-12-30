@@ -23,6 +23,7 @@ mod forwarding;
 mod handler;
 mod held_agent;
 mod kbi;
+mod login_page;
 mod monitor_conn;
 mod net_quality;
 mod proxy_banner;
@@ -36,6 +37,7 @@ mod terminfo;
 
 pub use errors::*;
 pub use forwarding::*;
+pub use login_page::{LoginPageAskSender, LoginPageQuery};
 pub use monitor_conn::MonitorConn;
 pub use net_quality::{NetQuality, NetQualitySnapshot};
 pub use proxy_consent::trusted_only_proxy_command_ask;
@@ -225,6 +227,9 @@ pub struct SshEngine {
     /// Sink for pre-auth banners (RFC 4252 §5.4). See
     /// `ClientHandler::banner_tx`.
     banner_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    /// Shows a person the web page a server wants visited before it
+    /// answers the `none` request. See `login_page`.
+    login_pages: Option<login_page::LoginPages>,
     /// Where a command proxy's own output goes while the dial is pending
     /// (its stderr, and whatever it prints before the SSH banner: login
     /// instructions, a browser URL). `None` logs it only. See

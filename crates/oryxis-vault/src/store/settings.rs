@@ -220,6 +220,29 @@ impl VaultStore {
         }
     }
 
+    /// Persist the mobile app's access to a tailnet, and which hosts came
+    /// from it, encrypted at rest. An empty text removes it.
+    pub fn set_tailscale(&self, state: &str) -> Result<(), VaultError> {
+        if state.is_empty() {
+            self.db.execute("DELETE FROM settings WHERE key = ?1", params!["tailscale"])?;
+            return Ok(());
+        }
+        let encrypted = self.encrypt_field(state)?;
+        self.set_setting("tailscale", &BASE64.encode(&encrypted))
+    }
+
+    pub fn get_tailscale(&self) -> Result<Option<String>, VaultError> {
+        match self.get_setting("tailscale")? {
+            Some(encoded) if !encoded.is_empty() => {
+                let encrypted = BASE64
+                    .decode(encoded.as_bytes())
+                    .map_err(|e| VaultError::Crypto(format!("Base64 decode: {}", e)))?;
+                Ok(Some(self.decrypt_field(&encrypted)?))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Persist a cloud sync transport's grant (`provider` is the
     /// transport's token: `onedrive`, `dropbox`, `github`) encrypted at
     /// rest. The grant is what a sign-in with that service left on THIS

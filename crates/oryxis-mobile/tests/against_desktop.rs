@@ -16,7 +16,7 @@ use oryxis_core::models::connection::{Connection, ConnectionProtocol};
 use oryxis_core::models::remote_desktop::RemoteQuality;
 use oryxis_mobile::{
     ConnectPrompts, DesktopButton, DesktopKind, DesktopListener, DesktopModifiers, DesktopSession, HostAuth,
-    HostDraft, HostKeyDecision, HostKeyPrompt, KeyKind, LoginPrompt, MobileError, RemoteDesktop, TerminalKey,
+    HostDraft, HostKeyDecision, HostKeyPrompt, KeyKind, LoginPage, LoginPrompt, MobileError, RemoteDesktop, TerminalKey,
 };
 
 use common::phone::Phone;
@@ -196,6 +196,8 @@ impl ConnectPrompts for Person {
         self.logins.lock().unwrap().push(prompt);
         (!self.login.is_empty()).then(|| self.login.clone())
     }
+
+    async fn login_page(&self, _: LoginPage) {}
 }
 
 #[async_trait::async_trait]

@@ -148,6 +148,7 @@ fun TerminalScreen(tab: Tab, ui: UiState, model: AppModel) {
                         } else {
                             Text(stringResource(R.string.session_ended), style = MaterialTheme.typography.titleMedium)
                         }
+                        VpnHint(tab.host, ui, now.error)
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
                             Button({ model.reconnect(tab) }) { Text(stringResource(R.string.reconnect)) }
                             TextButton({ model.close(tab) }) { Text(stringResource(R.string.close)) }

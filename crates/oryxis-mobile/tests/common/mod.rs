@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oryxis_mobile::{ConnectPrompts, HostAuth, HostDraft, HostKeyDecision, HostKeyPrompt, LoginPrompt};
+use oryxis_mobile::{ConnectPrompts, HostAuth, HostDraft, HostKeyDecision, HostKeyPrompt, LoginPage, LoginPrompt};
 
 pub struct Server {
     process: Child,
@@ -55,6 +55,11 @@ fn spawn(dir: &Path, port: u16) -> Child {
 
 impl Server {
     pub fn start(authorized: &str) -> Self {
+        Self::start_with(authorized, "")
+    }
+
+    /// With `more` lines in its configuration.
+    pub fn start_with(authorized: &str, more: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         host_key(dir.path());
@@ -63,7 +68,7 @@ impl Server {
             "Port {port}\nListenAddress 127.0.0.1\nHostKey {0}/host_key\nAuthorizedKeysFile {0}/authorized_keys\n\
              PidFile none\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nPermitRootLogin yes\n\
              AcceptEnv ORYXIS_*\n\
-             Subsystem sftp internal-sftp\n",
+             Subsystem sftp internal-sftp\n{more}\n",
             dir.path().display()
         );
         std::fs::write(dir.path().join("sshd_config"), config).unwrap();
@@ -134,4 +139,6 @@ impl ConnectPrompts for Answer {
     async fn login(&self, _: LoginPrompt) -> Option<Vec<String>> {
         None
     }
+
+    async fn login_page(&self, _: LoginPage) {}
 }

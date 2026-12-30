@@ -153,6 +153,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("play_service", workspace.resolve("target/debug/examples/play_service").path)
     environment("ORYXIS_TEST_GITHUB", "http://127.0.0.1:47853")
     environment("ORYXIS_TEST_DROPBOX", "http://127.0.0.1:47854")
+    environment("ORYXIS_TEST_CLOUDFLARED", "http://127.0.0.1:47855")
+    environment("ORYXIS_TEST_TAILSCALE", "http://127.0.0.1:47856")
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
 }
 

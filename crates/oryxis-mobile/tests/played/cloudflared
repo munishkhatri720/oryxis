@@ -1,0 +1,48 @@
+#!/bin/sh
+# cloudflared, as much of it as a quick tunnel shows, played from the source
+# and the output of 2026.12.2. It takes the flags the app uses and refuses
+# others as the real one does. ~/played says how it fares:
+#   refused   Cloudflare gives no tunnel
+#   offline   a link, and never a connection
+#   stubborn  deaf to a polite end
+if [ "$1" = --version ]; then
+    echo "cloudflared version 2026.12.2 (built 2026-12-17-17:19 UTC)"
+    exit 0
+fi
+how=$(cat "$HOME/played" 2>/dev/null)
+echo "$*" > "$HOME/asked"
+env > "$HOME/environment"
+say() {
+    echo "2026-12-30T03:57:38Z $*" >&2
+}
+[ "$1" = tunnel ] || exit 1
+shift
+config="$HOME/.cloudflared/config.yml"
+while [ $# -gt 0 ]; do
+    case $1 in
+        --config) config=$2; shift ;;
+        --url | --http-host-header | --grace-period) shift ;;
+        --no-autoupdate | --no-tls-verify) ;;
+        *) echo "Incorrect Usage: flag provided but not defined: $1"; exit 1 ;;
+    esac
+    shift
+done
+if [ -s "$config" ]; then
+    say "ERR the config file $config is used"
+    exit 1
+fi
+say "INF Requesting new quick Tunnel on trycloudflare.com..."
+if [ "$how" = refused ]; then
+    echo 'failed to request quick Tunnel: Post "https://api.trycloudflare.com/tunnel": dial tcp: lookup api.trycloudflare.com: no such host' >&2
+    exit 1
+fi
+say "INF +--------------------------------------------------------------------------------------------+"
+say "INF |  Your quick Tunnel has been created! Visit it at (it may take some time to be reachable):  |"
+say "INF |  https://played-by-a-test.trycloudflare.com                                                |"
+say "INF +--------------------------------------------------------------------------------------------+"
+[ "$how" = stubborn ] && trap '' TERM
+if [ "$how" != offline ]; then
+    sleep 1
+    say "INF Registered tunnel connection connIndex=0 connection=0d1c event=0 ip=198.41.192.7 location=ams01 protocol=quic"
+fi
+while :; do sleep 1; done

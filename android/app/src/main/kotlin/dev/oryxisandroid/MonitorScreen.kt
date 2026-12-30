@@ -59,6 +59,7 @@ fun MonitorScreen(monitor: Monitor, ui: UiState, onBack: () -> Unit) {
         when (val now = status) {
             is Tab.Status.Ended -> {
                 Note(now.error ?: stringResource(R.string.connection_lost), isError = true)
+                VpnHint(monitor.host, ui, now.error)
                 SideButton(R.string.reconnect, R.drawable.ic_refresh, onClick = monitor::reconnect)
             }
             else -> if (samples.isEmpty()) {

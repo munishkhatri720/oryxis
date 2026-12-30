@@ -143,6 +143,7 @@ private fun OpenVault(ui: UiState, model: AppModel) {
     when (val question = ui.question) {
         is Question.HostKey -> HostKeyDialog(question)
         is Question.Login -> LoginDialog(question)
+        is Question.LoginPage -> LoginPageDialog(question, model)
         is Question.Unencrypted -> UnencryptedDialog(question)
         null -> if (ui.link != null) LinkDialog(model)
     }
@@ -160,6 +161,8 @@ private fun PageScreen(page: Page, ui: UiState, model: AppModel) {
         is Page.Desktop -> DesktopScreen(page.desktop, model)
         is Page.Files -> Files(page.browser, ui.copied, model, back)
         is Page.Monitor -> MonitorScreen(page.monitor, ui, back)
+        is Page.Share -> ShareScreen(page.sharing, ui, model, back)
+        is Page.Tailscale -> TailscaleScreen(page.tailnet, ui, model, back)
         is Page.RunSnippet -> RunSnippet(page.snippet, ui, model, back)
         Page.TerminalLook -> TerminalLook(ui, model, back)
         Page.SshConfig -> SshConfigImport(ui, model, back)
@@ -222,6 +225,7 @@ private fun Tabs(
                     actions = {
                         MoreMenu(
                             Place.others.map { MenuEntry(it.title, it.icon) { onOther(it) } } +
+                                MenuEntry(R.string.tailscale, R.drawable.ic_devices, act = model::tailscale) +
                                 MenuEntry(R.string.lock_the_app, R.drawable.ic_lock) { model.lock(byHand = true) },
                         )
                     },

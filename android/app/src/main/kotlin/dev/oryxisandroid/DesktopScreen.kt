@@ -106,6 +106,7 @@ fun DesktopScreen(desktop: Desktop, model: AppModel) {
                         } else {
                             Text(stringResource(R.string.session_ended), style = MaterialTheme.typography.titleMedium)
                         }
+                        VpnHint(desktop.host, model.ui.collectAsStateWithLifecycle().value, now.error)
                         Row(horizontalArrangement = Arrangement.spacedBy(Space.small)) {
                             Button({ model.openDesktop(desktop.host) }) { Text(stringResource(R.string.reconnect)) }
                             TextButton({ model.close(desktop) }) { Text(stringResource(R.string.close)) }

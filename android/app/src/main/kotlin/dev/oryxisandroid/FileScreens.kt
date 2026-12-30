@@ -180,6 +180,7 @@ fun Files(browser: Browser, copied: Copied?, model: AppModel, onLeave: () -> Uni
                     Quiet { Text(stringResource(R.string.connecting, browser.host.hostname), Modifier.padding(Space.page)) }
                 is Tab.Status.Ended -> Column(Modifier.padding(Space.page), Arrangement.spacedBy(Space.gap)) {
                     Note(now.error ?: stringResource(R.string.session_ended), isError = true)
+                    VpnHint(browser.host, model.ui.collectAsStateWithLifecycle().value, now.error)
                     SideButton(R.string.reconnect, R.drawable.ic_refresh) { model.reconnect(browser) }
                 }
                 Tab.Status.Open -> {

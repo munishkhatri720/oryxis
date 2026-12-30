@@ -4,8 +4,8 @@ import java.io.File
 import java.net.ServerSocket
 import java.net.Socket
 
-/** A real OpenSSH server on a free local port, taking one key. */
-class Sshd(private val dir: File, authorizedKey: String) : AutoCloseable {
+/** A real OpenSSH server on a free local port, taking one key. [more]: lines for its configuration. */
+class Sshd(private val dir: File, authorizedKey: String, more: String = "") : AutoCloseable {
     val port = ServerSocket(0).use { it.localPort }
     val user: String = System.getProperty("user.name")
     private val process: Process
@@ -33,7 +33,7 @@ class Sshd(private val dir: File, authorizedKey: String) : AutoCloseable {
             UsePAM no
             PermitRootLogin yes
             Subsystem sftp internal-sftp
-            """.trimIndent() + "\n",
+            """.trimIndent() + "\n$more\n",
         )
         // Started by root, it wants this directory.
         File("/run/sshd").mkdirs()
