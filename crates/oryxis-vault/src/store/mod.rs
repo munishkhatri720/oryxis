@@ -474,6 +474,7 @@ pub const ENCRYPTED_SETTING_KEYS: &[&str] = &[
     "sync_github_grant",
     "sync_gdrive_grant",
     "sync_device_identity",
+    "tailscale",
 ];
 
 /// The rows the cloud sync transports seal their grants in (every one of

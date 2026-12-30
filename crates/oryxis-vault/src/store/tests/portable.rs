@@ -733,6 +733,7 @@ fn settings_denylist_blocks_device_local_keys() {
         "sync_gdrive_grant",
         "files_recent_folders",
         "storage_usage",
+        "tailscale",
     ] {
         assert!(
             !is_portable_setting(denied),

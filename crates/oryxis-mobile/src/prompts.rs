@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use oryxis_core::models::known_host::KnownHost;
-use oryxis_ssh::{HostKeyQuery, HostKeyStatus, KbiQuery, SshEngine};
+use oryxis_ssh::{HostKeyQuery, HostKeyStatus, KbiQuery, LoginPageQuery, SshEngine};
 use oryxis_vault::VaultStore;
 use zeroize::Zeroizing;
 
@@ -47,6 +47,22 @@ pub struct LoginPrompt {
     pub fields: Vec<LoginField>,
 }
 
+/// A page in the browser on which the server wants the person to log in
+/// (Tailscale SSH in its "check" mode).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct LoginPage {
+    /// The host being connected to, by its name in the vault.
+    pub host: String,
+    /// The address of the server that asks: a jump host may.
+    pub hostname: String,
+    /// `https://`, and opened only by the person's own tap.
+    pub url: String,
+    /// Whose page it is, taken from the address.
+    pub site: String,
+    /// The server's own words.
+    pub text: String,
+}
+
 /// Implemented by the app.
 #[uniffi::export(with_foreign)]
 #[async_trait::async_trait]
@@ -54,6 +70,9 @@ pub trait ConnectPrompts: Send + Sync {
     async fn host_key(&self, prompt: HostKeyPrompt) -> HostKeyDecision;
     /// One answer per field, in order; `None` cancels the login.
     async fn login(&self, prompt: LoginPrompt) -> Option<Vec<String>>;
+    /// Show the page until the server lets the person in: this call is
+    /// cancelled then. Returning gives up on the login.
+    async fn login_page(&self, page: LoginPage);
 }
 
 /// Route the engine's questions to `prompts`. The bridges end by
@@ -65,6 +84,8 @@ pub(crate) fn attach(
     host: &str,
 ) -> SshEngine {
     let host = host.to_owned();
+    let (page_tx, page_rx) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(show_pages(page_rx, Arc::clone(&prompts), host.clone()));
     let (key_tx, mut key_rx) =
         tokio::sync::mpsc::channel::<(HostKeyQuery, tokio::sync::oneshot::Sender<bool>)>(1);
     let asker = Arc::clone(&prompts);
@@ -98,7 +119,27 @@ pub(crate) fn attach(
         }
     });
 
-    engine.with_host_key_ask(key_tx).with_kbi_ask(login_tx)
+    engine.with_host_key_ask(key_tx).with_kbi_ask(login_tx).with_login_page_ask(page_tx)
+}
+
+async fn show_pages(
+    mut pages: tokio::sync::mpsc::Receiver<(LoginPageQuery, tokio::sync::oneshot::Sender<()>)>,
+    prompts: Arc<dyn ConnectPrompts>,
+    host: String,
+) {
+    while let Some((query, mut answer)) = pages.recv().await {
+        // As a browser reads it, which is what the person has to be told.
+        let Ok(url) = url::Url::parse(&query.url) else { continue };
+        let Some(site) = url.host_str().map(str::to_owned) else { continue };
+        if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() {
+            continue;
+        }
+        let page = LoginPage { host: host.clone(), hostname: query.hostname, url: url.into(), site, text: query.text };
+        tokio::select! {
+            () = answer.closed() => {}
+            () = prompts.login_page(page) => drop(answer),
+        }
+    }
 }
 
 fn prompt_for(query: &HostKeyQuery) -> HostKeyPrompt {

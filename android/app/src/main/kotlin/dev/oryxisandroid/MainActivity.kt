@@ -42,6 +42,9 @@ class MainActivity : ComponentActivity() {
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         val what = intent.action
         if (what == SHELL || what == FILES || what == MONITOR) intent.getStringExtra(HOST)?.let { model.goTo(it, what) }
+        if (intent.action == SHARES) {
+            intent.getStringExtra(HOST)?.let { model.goToShares(it, intent.getStringExtra(ShareNotices.STOP)) }
+        }
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
@@ -59,6 +62,7 @@ class MainActivity : ComponentActivity() {
         const val SHELL = "shell"
         const val FILES = "files"
         const val MONITOR = "monitor"
+        const val SHARES = "shares"
         const val HOST = "host"
     }
 }

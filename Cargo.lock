@@ -6619,6 +6619,7 @@ dependencies = [
  "oryxis-vnc",
  "rcgen",
  "regex",
+ "reqwest",
  "rustls",
  "rustls-platform-verifier",
  "serde",

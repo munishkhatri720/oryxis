@@ -39,6 +39,7 @@ impl SshEngine {
             auto_interactive_fallback: false,
             remote_routes: None,
             banner_tx: None,
+            login_pages: None,
             proxy_output_tx: None,
             attended: false,
             // Fail-closed, like the proxy consent: no touch prompt unless
@@ -410,7 +411,11 @@ impl SshEngine {
             )
             .with_rekey_limit_mb(hop.rekey_limit_mb);
         engine.pinned_agent_key = None;
-        engine
+        // Its banners are its own, not the target's.
+        match engine.login_pages.take() {
+            Some(pages) => engine.with_login_page_ask(pages.ask),
+            None => engine,
+        }
     }
 
     /// Configure the client-side keepalive interval (zero / `None` disables).

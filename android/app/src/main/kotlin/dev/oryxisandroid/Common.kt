@@ -163,6 +163,8 @@ fun Form(
     action: String? = null,
     ready: Boolean = true,
     onDone: () -> Unit = {},
+    /** Right below what went wrong, wherever the form is scrolled to. */
+    wayOut: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onBack)
@@ -200,6 +202,7 @@ fun Form(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Status(ui)
+            wayOut?.let { Box(Modifier.padding(horizontal = Space.page)) { it() } }
             Column(
                 Modifier.verticalScroll(rememberScrollState()).widthIn(max = Space.widest).fillMaxWidth()
                     .padding(start = Space.page, top = Space.small, end = Space.page, bottom = 24.dp),

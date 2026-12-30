@@ -11,7 +11,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use oryxis_mobile::{ConnectPrompts, HostAuth, HostDraft, HostKeyDecision, HostKeyPrompt, LoginPrompt};
+use oryxis_mobile::{ConnectPrompts, HostAuth, HostDraft, HostKeyDecision, HostKeyPrompt, LoginPage, LoginPrompt};
 
 pub struct Server {
     process: Child,
@@ -139,4 +139,6 @@ impl ConnectPrompts for Answer {
     async fn login(&self, _: LoginPrompt) -> Option<Vec<String>> {
         None
     }
+
+    async fn login_page(&self, _: LoginPage) {}
 }

@@ -143,6 +143,7 @@ private fun hostActions(host: Host, ui: UiState, model: AppModel, onDelete: () -
         add(MenuEntry(R.string.files, R.drawable.ic_folder) { model.browse(host) })
         add(MenuEntry(R.string.monitor, R.drawable.ic_monitor) { model.monitor(host) })
         add(MenuEntry(R.string.containers, R.drawable.ic_container) { model.containers(host) })
+        add(MenuEntry(R.string.share_service, R.drawable.ic_globe) { model.share(host) })
     }
     add(MenuEntry(R.string.edit, R.drawable.ic_edit) { model.show(Page.EditHost(host)) })
     add(MenuEntry(R.string.duplicate, R.drawable.ic_copy) { model.show(Page.EditHost(null, copyOf = host)) })

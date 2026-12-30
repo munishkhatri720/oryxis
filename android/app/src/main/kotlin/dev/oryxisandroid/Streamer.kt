@@ -41,6 +41,7 @@ class Streamer(names: Collection<String>) {
         }
         known?.findAll(text)?.forEach { cover(it.range) }
         four.findAll(text).forEach { if (!isEverywhere(it.value)) cover(it.range) }
+        tailnet.findAll(text).forEach { cover(it.range) }
         dashed.findAll(text).forEach { cover(it.range) }
         six.findAll(text).forEach { if (isSix(it.value)) cover(it.range) }
         return if (any) String(hidden) else text
@@ -81,6 +82,9 @@ class Streamer(names: Collection<String>) {
 
         /** As the names of rented servers have them: `ip-203-0-113-7`. */
         val dashed = Regex("""(?<!\d)(?<!\d-)(?:$PART-){3}$PART(?!-?\d)""")
+
+        /** The names of the devices of a tailnet. */
+        val tailnet = Regex("""(?<![\w-])(?:[\w-]+\.)+ts\.net(?![\w-])""", RegexOption.IGNORE_CASE)
         val six = Regex("""(?<![\w:.])[0-9a-fA-F:]{3,}(?!\w)""")
 
         /** The same on every machine, and useful to see. */
@@ -124,12 +128,18 @@ fun Text(
 
 /** The same length covered, so the colours stay on what they are of. */
 @Composable
-fun Text(text: AnnotatedString, modifier: Modifier = Modifier, style: TextStyle = androidx.compose.material3.LocalTextStyle.current) {
+fun Text(
+    text: AnnotatedString,
+    modifier: Modifier = Modifier,
+    color: Color = Color.Unspecified,
+    softWrap: Boolean = true,
+    style: TextStyle = androidx.compose.material3.LocalTextStyle.current,
+) {
     val streamer = LocalStreamer.current
     val shown = if (streamer == null) text else remember(streamer, text) {
         AnnotatedString(streamer.hide(text.text), text.spanStyles, text.paragraphStyles)
     }
-    androidx.compose.material3.Text(shown, modifier, style = style)
+    androidx.compose.material3.Text(shown, modifier, color, softWrap = softWrap, style = style)
 }
 
 /** In the menus too, because it is needed all of a sudden. */

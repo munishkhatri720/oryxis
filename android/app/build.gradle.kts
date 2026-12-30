@@ -32,8 +32,8 @@ android {
         applicationId = "dev.oryxisandroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.8.0-preview"
+        versionCode = 14
+        versionName = "0.8.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
@@ -143,6 +143,9 @@ tasks.withType<Test>().configureEach {
     testLogging.exceptionFormat = TestExceptionFormat.FULL
     // The classes share nothing: each starts servers of its own.
     maxParallelForks = 2
+    // A test on another Android version loads the engine's bindings again, and
+    // its callbacks then go there: what follows in that process waits forever.
+    setForkEvery(1)
     dependsOn(hostLibrary)
     // Or a changed engine would be reported with the last results.
     inputs.file(workspace.resolve("target/debug/liboryxis_mobile.so"))
@@ -154,6 +157,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("docker", workspace.resolve("crates/oryxis-mobile/tests/docker.sh").path)
     environment("ORYXIS_TEST_GITHUB", "http://127.0.0.1:47853")
     environment("ORYXIS_TEST_DROPBOX", "http://127.0.0.1:47854")
+    environment("ORYXIS_TEST_CLOUDFLARED", "http://127.0.0.1:47855")
+    environment("ORYXIS_TEST_TAILSCALE", "http://127.0.0.1:47856")
     systemProperty("screens", layout.buildDirectory.dir("screens").get().asFile.path)
 }
 

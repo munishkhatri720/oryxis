@@ -450,6 +450,9 @@ pub(crate) fn is_portable_setting(key: &str) -> bool {
         "files_recent_folders",
         // Sealed as well, and measured again in a moment.
         "storage_usage",
+        // The access to a tailnet, sealed too: it stays on the phone it
+        // was given to.
+        "tailscale",
     ];
     if DENY_EXACT.contains(&key) || DENY_SECURITY.contains(&key) {
         return false;

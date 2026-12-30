@@ -236,7 +236,7 @@ class StorageTest {
         app.onNodeWithText("Test and save").performClick()
         waitFor("the refusal") { model.ui.value.error != null && !model.ui.value.busy }
         assertTrue(model.ui.value.library.storages.isEmpty())
-        app.onNodeWithText("Save without the test").assertIsDisplayed()
+        waitFor("the way around it") { runCatching { app.onNodeWithText("Save without the test").assertIsDisplayed() }.isSuccess }
         picture("30-storage-refused")
         type("Secret access key", "test-secret-key")
         app.onNodeWithText("Test and save").performClick()
@@ -391,11 +391,12 @@ class StorageTest {
     }
 
     /** A folder the person picks, on this computer. */
+    /** Changes names as Android's own does. */
     class Documents : ContentProvider() {
         override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
             check(method == "android:createDocument") { method }
             val above = DocumentsContract.getDocumentId(BundleCompat.getParcelable(extras!!, "uri", Uri::class.java))
-            val file = File(above, extras.getString("_display_name")!!)
+            val file = File(above, extras.getString("_display_name")!!.replace(Regex("[:?*\"<>|]"), "_"))
             if (extras.getString("mime_type") == Document.MIME_TYPE_DIR) check(file.mkdir())
             val uri = DocumentsContract.buildDocumentUriUsingTree(tree(File(above)), file.path)
             shadowOf(context!!.contentResolver).registerOutputStreamSupplier(uri) { file.outputStream() }
@@ -469,7 +470,8 @@ class StorageTest {
         assertEquals(listOf("picked"), outside.list()!!.toList())
         assertEquals("b", near.resolve("site/css/themes/a&b.css").readText())
         assertEquals("<p>", near.resolve("site/page one.html").readText())
-        assertEquals(1, near.resolve("site").list()!!.count { it.startsWith("what") && '?' !in it && ':' !in it })
+        val got = near.resolve("site").list()!!.toList()
+        assertEquals("$got ${storage.transfers.value.map { it.name to it.status.value }}", 1, got.count { it.startsWith("what") && '?' !in it && ':' !in it })
         picture("33-transfers")
     }
 

@@ -60,7 +60,7 @@ impl SshEngine {
         );
 
         match self
-            .do_auth(handle, username, &connection.auth_method, password, key_material)
+            .do_auth(handle, &connection.hostname, username, &connection.auth_method, password, key_material)
             .await
         {
             Ok(true) => {
@@ -78,6 +78,7 @@ impl SshEngine {
     pub(crate) async fn do_auth(
         &self,
         handle: &mut client::Handle<ClientHandler>,
+        hostname: &str,
         username: &str,
         auth_method: &AuthMethod,
         password: Option<&str>,
@@ -98,9 +99,16 @@ impl SshEngine {
                 // mode exists to prevent.
                 tried.push("none");
                 tracing::info!("Auto: trying none auth for {}", username);
-                match handle.authenticate_none(username).await {
-                    Ok(client::AuthResult::Success) => return Ok(true),
-                    Ok(client::AuthResult::Failure { remaining_methods, partial_success: true }) => {
+                match self.none_auth(handle, username, hostname).await {
+                    Ok((client::AuthResult::Success, _)) => return Ok(true),
+                    // Nothing is left to try, and the server said why
+                    // (Tailscale SSH: what its policy does not permit).
+                    Ok((client::AuthResult::Failure { remaining_methods, .. }, said))
+                        if remaining_methods.is_empty() && !said.is_empty() =>
+                    {
+                        return Err(SshError::Key(format!("The server refused the login. It said: {said}")));
+                    }
+                    Ok((client::AuthResult::Failure { remaining_methods, partial_success: true }, _)) => {
                         return self
                             .finish_partial_auth(
                                 handle, username, remaining_methods, key_material, password,
@@ -108,13 +116,14 @@ impl SshEngine {
                             )
                             .await;
                     }
-                    Ok(client::AuthResult::Failure { remaining_methods, .. }) => tracing::info!(
+                    Ok((client::AuthResult::Failure { remaining_methods, .. }, _)) => tracing::info!(
                         "Auto: none rejected, server offers: {:?}",
                         remaining_methods.iter().map(<&str>::from).collect::<Vec<_>>(),
                     ),
+                    Err(SshError::Cancelled) => return Err(SshError::Cancelled),
                     Err(e) => {
                         if handle.is_closed() {
-                            return Err(e.into());
+                            return Err(e);
                         }
                         tracing::info!("Auto: none error: {}", e);
                     }

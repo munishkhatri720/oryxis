@@ -27,7 +27,7 @@ use uuid::Uuid;
 use crate::dial::{self, DialPlan};
 use crate::vault::{parse_id, parse_optional};
 use crate::{
-    prompts, ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt, MobileError, MobileVault,
+    prompts, ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPage, LoginPrompt, MobileError, MobileVault,
     TerminalKey,
 };
 
@@ -466,6 +466,12 @@ impl ConnectPrompts for Answered {
 
     async fn login(&self, prompt: LoginPrompt) -> Option<Vec<String>> {
         if self.asking.load(Ordering::Acquire) { self.prompts.login(prompt).await } else { None }
+    }
+
+    async fn login_page(&self, page: LoginPage) {
+        if self.asking.load(Ordering::Acquire) {
+            self.prompts.login_page(page).await;
+        }
     }
 }
 

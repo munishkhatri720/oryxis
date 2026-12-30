@@ -1,16 +1,11 @@
 package dev.oryxisandroid
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,15 +96,12 @@ fun EditStorage(account: StorageAccount?, ui: UiState, model: AppModel, onBack: 
             tried = draft
             model.save(draft, test = true)
         },
-    ) {
-        if (ui.error != null && tried == draft && ready) {
-            // The form may be scrolled to its end by now.
-            val sight = remember { BringIntoViewRequester() }
-            LaunchedEffect(Unit) { sight.bringIntoView() }
-            Box(Modifier.bringIntoViewRequester(sight)) {
+        wayOut = {
+            if (ui.error != null && tried == draft && ready) {
                 SideButton(R.string.storage_save_untested, R.drawable.ic_check, !ui.busy) { model.save(draft, test = false) }
             }
-        }
+        },
+    ) {
         FormSection {
             Field(stringResource(R.string.name), name) { name = it }
             Choice(

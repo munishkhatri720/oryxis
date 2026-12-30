@@ -78,7 +78,10 @@ private fun ForwardRow(rule: Forward, shape: Shape, ui: UiState, model: AppModel
             },
         )
         if (status == Tab.Status.Connecting) Text(stringResource(R.string.connecting, name), color = colors.tertiary)
-        (status as? Tab.Status.Ended)?.error?.let { Text(it, color = colors.error) }
+        (status as? Tab.Status.Ended)?.error?.let {
+            Text(it, color = colors.error)
+            if (host != null) VpnHint(host, ui, it)
+        }
     }
 }
 

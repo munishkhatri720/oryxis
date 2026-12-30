@@ -24,13 +24,16 @@ mod prompts;
 mod protocol;
 mod service;
 mod session;
+mod share;
 mod shell;
 mod sign_in;
 mod ssh_config;
 mod storage;
 mod sync;
+mod tailscale;
 mod terminal;
 mod vault;
+mod web;
 
 pub use appearance::{standard_terminal_colors, TerminalColors};
 pub use activity::ShellActivity;
@@ -55,10 +58,13 @@ pub use library::{
 };
 pub use monitor::{Disk, Gpu, HostMonitor, Load, Network, Usage, Vitals};
 pub use options::{EnvironmentVariable, HostOptions, HostProxy, ProxyKind, SavedProxy};
-pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPrompt};
+pub use prompts::{ConnectPrompts, HostKeyDecision, HostKeyPrompt, LoginField, LoginPage, LoginPrompt};
 pub use protocol::{HostProtocol, MoshSettings, TelnetSettings};
 pub use service::{backup_services, redirect_address, BackupService};
 pub use session::{CommandResult, SessionListener, TerminalSession};
+pub use share::{
+    share_risk, ListeningService, ServiceSharing, Share, ShareDraft, ShareOverview, ShareRisk, ShareTool, ToolRelease,
+};
 pub use sign_in::BrowserSignIn;
 pub use ssh_config::ConfigHost;
 pub use storage::{
@@ -68,6 +74,7 @@ pub use storage::{
     UnfinishedUploads,
 };
 pub use sync::{is_pairing_link, PairingOffer, Peer, SyncListener, SyncSettings, SyncStatus};
+pub use tailscale::{is_tailscale_address, TailnetDevice, TailnetHosts, TailscaleAccess};
 pub use terminal::{
     CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,
 };

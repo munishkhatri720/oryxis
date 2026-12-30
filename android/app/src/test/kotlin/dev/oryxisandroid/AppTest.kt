@@ -1037,6 +1037,7 @@ class AppTest {
             "root@ip-203-0-113-7:~#" to "root@ip-${c(11)}:~#",
             "inet6 2001:db8::1/64" to "inet6 ${c(11)}/64",
             "2001:db8:0:1:2:3:4:5" to c(20),
+            "on box.tail1234.ts.net." to "on ${c(19)}.",
             // Seen as they are.
             "at 12:34:56 on 2026-12-30" to null, "ab:cd:ef:01:23:45" to null, "std::io and ::1" to null,
             "127.0.0.1 localhost" to null, "openssl 3.0.13" to null, "myvps.example.com.au" to null, "1.2.3.4.5" to null,
