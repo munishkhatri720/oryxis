@@ -1,5 +1,9 @@
 package dev.oryxisandroid
 
+import android.app.NotificationManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Build
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +47,10 @@ fun SettingsList(ui: UiState, model: AppModel) = Column(
     Column(Modifier.widthIn(max = Space.widest).padding(horizontal = Space.page).padding(bottom = Space.page)) {
         Part(R.string.part_security) { Security(ui, model) }
         Part(R.string.part_backup) { BackupAndSync(ui, model) }
-        Part(R.string.part_appearance) { Look(model.settings) }
+        Part(R.string.part_appearance) {
+            Look(model.settings)
+            Live(model.settings)
+        }
         Part(R.string.part_data) {
             Entry(R.string.export_file, stringResource(R.string.export_summary), R.drawable.ic_upload) {
                 model.show(Page.ExportFile)
@@ -138,6 +145,63 @@ private fun BackupAndSync(ui: UiState, model: AppModel) {
         },
         R.drawable.ic_devices,
     ) { model.show(Page.Sync) }
+}
+
+/** Whether the open connections show around the camera, and how much. */
+@Composable
+private fun Live(settings: Settings) {
+    val chosen by settings.liveMode.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    ItemRow(stringResource(R.string.live_status), icon = { IconTile(R.drawable.ic_timer) }) {
+        Text(
+            stringResource(
+                when (chosen) {
+                    LiveMode.Full -> R.string.live_full_help
+                    LiveMode.Counts -> R.string.live_counts_help
+                    LiveMode.Off -> R.string.live_off_help
+                },
+            ),
+        )
+        val all = LiveMode.entries
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = Space.small)) {
+            all.forEachIndexed { at, mode ->
+                SegmentedButton(
+                    mode == chosen, { settings.setLiveMode(mode) }, SegmentedButtonDefaults.itemShape(at, all.size),
+                    icon = {},
+                ) {
+                    Text(
+                        stringResource(
+                            when (mode) {
+                                LiveMode.Full -> R.string.live_full
+                                LiveMode.Counts -> R.string.live_counts
+                                LiveMode.Off -> R.string.live_off
+                            },
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        val manager = remember { context.getSystemService(NotificationManager::class.java) }
+        if (chosen != LiveMode.Off && Build.VERSION.SDK_INT >= 36 && !manager.canPostPromotedNotifications()) {
+            TextButton(
+                {
+                    try {
+                        context.startActivity(
+                            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    } catch (_: ActivityNotFoundException) {
+                        // Some makers leave that screen out: the app's own then.
+                        context.startActivity(
+                            Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName),
+                        )
+                    }
+                },
+            ) { Text(stringResource(R.string.live_allow)) }
+        }
+    }
 }
 
 @Composable

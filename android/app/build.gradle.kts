@@ -32,8 +32,8 @@ android {
         applicationId = "dev.oryxisandroid"
         minSdk = 29
         targetSdk = 36
-        versionCode = 9
-        versionName = "0.6.1"
+        versionCode = 11
+        versionName = "0.7.0-beta2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }

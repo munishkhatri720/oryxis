@@ -5,4 +5,5 @@
     </style>
     <!-- Until the app draws: the dark one of Theme.kt. -->
     <color name="background">#0F1416</color>
+    <color name="notification">#1B6B4F</color>
 </resources>

@@ -48,7 +48,12 @@ class Tab(val host: Host, private val onRecognized: () -> Unit, private val onCo
         state.value = Status.Ended(message)
     }
 
+    /** The person ended it, so nobody needs to be told. */
+    var ended = false
+        private set
+
     fun disconnect() {
+        ended = true
         dial.cancel()
         shell.value?.disconnect()
         state.compareAndSet(Status.Connecting, Status.Ended(null))

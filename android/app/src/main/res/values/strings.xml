@@ -383,4 +383,26 @@
         <item quantity="one">%1$d on its way</item>
         <item quantity="other">%1$d on their way</item>
     </plurals>
+
+    <!-- What stands around the camera. -->
+    <string name="live_status">Live status</string>
+    <string name="live_full">Full</string>
+    <string name="live_counts">No names</string>
+    <string name="live_off">Off</string>
+    <string name="live_full_help">Open connections and copies show around the camera or in the status bar, on phones that have a place for them. Names are left out while the phone or the vault is locked.</string>
+    <string name="live_counts_help">As a number of connections, without the names of hosts and files.</string>
+    <string name="live_off_help">Only as an ordinary notification, without names of hosts and files.</string>
+    <string name="live_allow">Allow it in Android\'s settings</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="disconnected_from">Disconnected from %1$s</string>
+    <string name="tap_to_reconnect">Tap to connect again</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="live_uploading">Uploading</string>
+    <string name="live_downloading">Downloading</string>
+    <string name="percent">%1$d%%</string>
+    <string name="cancel_transfers">Cancel copying</string>
+    <plurals name="copying_files">
+        <item quantity="one">Copying %1$d item</item>
+        <item quantity="other">Copying %1$d items</item>
+    </plurals>
 </resources>

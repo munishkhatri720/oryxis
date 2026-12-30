@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -60,6 +61,9 @@ import uniffi.oryxis_mobile.SyncListener
 import uniffi.oryxis_mobile.SyncSettings
 import uniffi.oryxis_mobile.SyncStatus
 import uniffi.oryxis_mobile.isPairingLink
+
+/** How long a shell that ended is told of. */
+private const val TELL_LOST = 10 * 60_000L
 
 enum class Phase { Loading, Create, Locked, Open }
 
@@ -152,17 +156,34 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     val settings = Settings(app)
     val biometrics = BiometricUnlock(app)
 
-    /** How many connections are open or opening. */
+    /** The connections that are open or opening, by the names of their hosts. */
     @OptIn(ExperimentalCoroutinesApi::class)
-    val live: Flow<Int> = state.map { ui ->
-        ui.tabs.map { it.status } + ui.browsers.map { it.status } + ui.forwards.values.map { it.status }
-    }.distinctUntilChanged().flatMapLatest { statuses ->
-        if (statuses.isEmpty()) {
-            flowOf(0)
+    private val open: Flow<List<String>> = state.map { ui ->
+        ui.tabs.map { it.host.label to it.status } + ui.browsers.map { it.host.label to it.status } +
+            ui.forwards.values.map { it.name to it.status }
+    }.distinctUntilChanged().flatMapLatest { all ->
+        if (all.isEmpty()) {
+            flowOf(emptyList())
         } else {
-            combine(statuses) { all -> all.count { it !is Tab.Status.Ended } }
+            combine(all.map { it.second }) { now -> all.map { it.first }.filterIndexed { at, _ -> now[at] !is Tab.Status.Ended } }
         }
     }.distinctUntilChanged()
+
+    /** The last shell that ended while the app was not in sight. */
+    private val lost = MutableStateFlow<Lost?>(null)
+
+    /** What the notification of the open connections tells. */
+    val live: Flow<LiveStatus> =
+        combine(
+            open, copying(state.map { it.browsers }), lost, state.map { it.phase }.distinctUntilChanged(),
+        ) { hosts, copying, lost, phase ->
+            // Locked, the app shows nothing of the vault, there neither.
+            val told = phase == Phase.Open
+            LiveStatus(
+                hosts.size, if (told) hosts.distinct().filter { it.isNotEmpty() } else emptyList(),
+                if (told) copying else copying?.copy(name = ""), if (told) lost else lost?.copy(name = ""),
+            )
+        }.distinctUntilChanged()
 
     /** The service being signed in to. */
     val signingIn: Flow<BackupService?> = state.map { it.signIn?.service }.distinctUntilChanged()
@@ -248,6 +269,47 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         leftAt?.let { if (SystemClock.elapsedRealtime() - it >= leftFor) lock() }
         leftAt = null
         leavingBriefly = false
+        // What is open and what is not can be seen now.
+        forgetLost()
+        reconnectWanted()
+    }
+
+    fun forgetLost() {
+        lost.value = null
+    }
+
+    /** The host to connect to again, once the app is there and unlocked. */
+    private var wanted: String? = null
+
+    fun reconnect(hostId: String) {
+        wanted = hostId
+        reconnectWanted()
+    }
+
+    private fun reconnectWanted() {
+        val id = wanted ?: return
+        if (leftAt != null || state.value.phase != Phase.Open) return
+        wanted = null
+        val tabs = state.value.tabs.filter { it.host.id == id }
+        val open = tabs.find { it.status.value !is Tab.Status.Ended }
+        when {
+            open != null -> show(open)
+            tabs.isNotEmpty() -> reconnect(tabs.last())
+            // Android ended the app meanwhile, and its shells with it.
+            else -> state.value.library.hosts.find { it.id == id }?.let(::connect)
+        }
+        state.update { it.copy(page = null) }
+    }
+
+    /** Tell of the end of [tab], unless the person sees it or wanted it. */
+    private suspend fun watch(tab: Tab) {
+        tab.status.first { it is Tab.Status.Ended }
+        if (tab.ended || leftAt == null) return
+        val told = Lost(tab.host.id, tab.host.label)
+        lost.value = told
+        delay(TELL_LOST)
+        // Another one may have ended since.
+        lost.compareAndSet(told, null)
     }
 
     private fun lockDelay(): Long {
@@ -321,6 +383,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
     private suspend fun opened(page: Page? = null) {
         refresh()
         state.update { it.copy(phase = Phase.Open, page = page, account = null) }
+        reconnectWanted()
         try {
             vault.startSync(this)
             refreshCopies()
@@ -569,6 +632,11 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
         }
     }
 
+    /** Stop the copies that are not done; the connections stay. */
+    fun cancelTransfers() = state.value.browsers.forEach { browser ->
+        browser.transfers.value.filter { copying(listOf(it to it.status.value)) != null }.forEach(browser::drop)
+    }
+
     fun disconnectAll() {
         state.value.tabs.forEach { it.disconnect() }
         state.value.browsers.forEach { it.close() }
@@ -604,7 +672,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
 
     fun start(rule: Forward) {
         state.value.forwards[rule.id]?.stop()
-        val run = ForwardRun(scope, app.getString(R.string.connection_lost)) { vault.startForward(rule.id, this, it) }
+        val run = ForwardRun(rule.label, scope, app.getString(R.string.connection_lost)) { vault.startForward(rule.id, this, it) }
         state.update { it.copy(forwards = it.forwards + (rule.id to run)) }
         SessionService.start(app)
     }
@@ -630,6 +698,7 @@ class AppModel(private val app: Application) : ConnectPrompts, SyncListener {
                 tab.failed(e.message)
             }
         }
+        scope.launch { watch(tab) }
         return tab
     }
 

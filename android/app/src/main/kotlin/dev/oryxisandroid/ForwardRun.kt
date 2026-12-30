@@ -14,6 +14,7 @@ import uniffi.oryxis_mobile.RunningForward
 
 /** A port forward that was turned on, until it stops for whatever reason. */
 class ForwardRun(
+    val name: String,
     private val scope: CoroutineScope,
     private val lost: String,
     connect: suspend (ForwardListener) -> RunningForward,

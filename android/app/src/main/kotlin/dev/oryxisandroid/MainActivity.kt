@@ -35,8 +35,12 @@ class MainActivity : ComponentActivity() {
         follow(intent)
     }
 
-    /** A pairing link, opened from a camera or another app. */
+    /** A pairing link, opened from a camera or another app, or the
+     *  notification of a shell that ended. */
     private fun follow(intent: Intent) {
+        // The list of recent apps sends the last one again.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action == RECONNECT) intent.getStringExtra(HOST)?.let(model::reconnect)
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(model::follow)
     }
 
@@ -48,5 +52,10 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) model.leftForeground()
+    }
+
+    companion object {
+        const val RECONNECT = "reconnect"
+        const val HOST = "host"
     }
 }

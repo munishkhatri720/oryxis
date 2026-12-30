@@ -40,6 +40,16 @@ class Settings(context: Context) {
         look.value = chosen
     }
 
+    private val pill = MutableStateFlow(
+        LiveMode.entries.find { it.name == stored.getString("live_status", null) } ?: LiveMode.Full,
+    )
+    val liveMode = pill.asStateFlow()
+
+    fun setLiveMode(chosen: LiveMode) {
+        stored.edit { putString("live_status", chosen.name) }
+        pill.value = chosen
+    }
+
     var fontSize: Float
         get() = stored.getFloat("font_size", 13f)
         set(size) = stored.edit { putFloat("font_size", size) }

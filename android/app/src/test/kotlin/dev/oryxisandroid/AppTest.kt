@@ -1,6 +1,10 @@
 package dev.oryxisandroid
 
 import android.app.Activity
+import android.app.Instrumentation
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Intent
@@ -52,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -386,9 +391,10 @@ class AppTest {
             val terminal = terminalView(app.activity.window.decorView)!!
             val at = IntArray(2).also(terminal::getLocationInWindow).let { Offset(it[0] + 40f, it[1] + 10f) }
             app.onNode(isRoot()).performTouchInput { down(at) }
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
-            app.onNode(isRoot()).performTouchInput { up() }
+            // Held until it is one: a touch has the time of Compose's clock,
+            // which is not the one that a long press is measured with here.
             waitFor("the selection") { tab.selecting.value }
+            app.onNode(isRoot()).performTouchInput { up() }
             picture("6-selection")
             tap("Copy")
             assertEquals("touched-word", model.clipboard())
@@ -755,6 +761,71 @@ class AppTest {
         app.runOnUiThread { model.delete(model.ui.value.library.forwards.single()) }
         waitFor("the end") { run.status.value == Tab.Status.Ended(null) }
         waitFor("the closed port") { runCatching { Socket("127.0.0.1", port).close() }.isFailure }
+    }
+
+    /** The rules by which Android 16 gives a notification its place around
+     *  the camera are the system's own code, asked here. */
+    @Test
+    @Config(sdk = [36])
+    fun openConnectionsAndCopiesShowAroundTheCamera() = inUse { server ->
+        val service = Robolectric.buildService(SessionService::class.java, Intent(app.activity, SessionService::class.java))
+            .create().startCommand(0, 1)
+        val shown = shadowOf(app.activity.getSystemService(NotificationManager::class.java))
+        fun now() = shown.getNotification(1)
+        fun title() = now().extras.getCharSequence(Notification.EXTRA_TITLE).toString()
+        fun asks() = now().extras.getBoolean(SessionService.REQUEST_PROMOTED)
+
+        waitFor("the host's name") { title() == "Test box" }
+        assertTrue(asks() && now().hasPromotableCharacteristics())
+        assertTrue(now().extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+
+        app.runOnUiThread { model.settings.setLiveMode(LiveMode.Counts) }
+        waitFor("no name") { "Test box" !in now().extras.toString() && title().endsWith("open") }
+        assertTrue(asks())
+        app.runOnUiThread { model.settings.setLiveMode(LiveMode.Off) }
+        waitFor("an ordinary one") { !asks() }
+        app.runOnUiThread { model.settings.setLiveMode(LiveMode.Full) }
+        waitFor("the name again") { title() == "Test box" }
+
+        // A shell that ends while the app is away: a tap connects again.
+        val ended = model.ui.value.tabs.single()
+        app.runOnUiThread { model.leftForeground() }
+        ended.text("exit\n")
+        waitFor("the end") { title() == "Disconnected from Test box" }
+        assertTrue(asks() && now().hasPromotableCharacteristics())
+        val tapped = shadowOf(now().contentIntent).savedIntent
+        app.runOnUiThread { model.enteredForeground() }
+        waitFor("the connection that is left") { title() == "Test box" }
+        app.runOnUiThread { Instrumentation().callActivityOnNewIntent(app.activity, tapped) }
+        waitFor("the new shell") {
+            model.ui.value.tabs.single().let { it !== ended && it.status.value == Tab.Status.Open }
+        }
+        // One that the person closes is not told of.
+        app.runOnUiThread { model.leftForeground(); model.ui.value.tabs.single().disconnect() }
+        waitFor("its end") { model.ui.value.tabs.single().status.value is Tab.Status.Ended }
+        assertEquals("Test box", title())
+        app.runOnUiThread { model.enteredForeground() }
+
+        // A copy takes the place, with how far it is.
+        val big = Transfer("film.mkv", "/film.mkv", true, Uri.EMPTY, files.root)
+        val folder = Transfer("photos", "/photos", true, Uri.EMPTY, files.root, FileKind.DIRECTORY)
+        assertNull(copying(listOf(big to Transfer.Status.Done)))
+        big.size = 200
+        val half = Transfer.Status.Running(100, 200)
+        assertEquals(50, copying(listOf(big to half))!!.percent)
+        assertNull(copying(listOf(big to half, folder to Transfer.Status.Waiting))!!.percent)
+
+        // Whoever picks up the locked phone reads no names.
+        val keyguard = app.activity.getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setKeyguardLocked(true)
+        app.activity.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        waitFor("no name on the lock screen") { "Test box" !in now().extras.toString() }
+        shadowOf(keyguard).setKeyguardLocked(false)
+        app.activity.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        waitFor("the name") { title() == "Test box" }
+        app.runOnUiThread { model.lock(byHand = true) }
+        waitFor("no name with the vault locked") { "Test box" !in now().extras.toString() }
+        service.destroy()
     }
 
     @Test
