@@ -90,6 +90,19 @@ fn files_recent_folders_round_trip_encrypted() {
 }
 
 #[test]
+fn storage_usage_round_trips_encrypted() {
+    let mut vault = temp_vault();
+    vault.set_master_password("master").unwrap();
+    assert_eq!(vault.get_storage_usage().unwrap(), None);
+    vault.set_storage_usage(r#"[{"bucket":"acme-client"}]"#).unwrap();
+    assert_eq!(vault.get_storage_usage().unwrap().as_deref(), Some(r#"[{"bucket":"acme-client"}]"#));
+    let raw = vault.get_setting("storage_usage").unwrap().unwrap();
+    assert!(!raw.contains("acme-client"), "the settings table is read without unlocking");
+    vault.set_setting("storage_usage", "not sealed").unwrap();
+    assert_eq!(vault.get_storage_usage().unwrap(), None);
+}
+
+#[test]
 fn files_recent_folders_drops_a_pre_encryption_row() {
     let mut vault = temp_vault();
     vault.set_master_password("master").unwrap();

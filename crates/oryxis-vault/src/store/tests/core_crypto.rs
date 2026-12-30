@@ -107,6 +107,7 @@ fn every_encrypted_field_survives_master_password_change() {
     vault
         .set_files_recent_folders(r#"["/srv/logs","/home/me"]"#)
         .unwrap();
+    vault.set_storage_usage(r#"[{"bucket":"photos"}]"#).unwrap();
 
     vault.set_user_password("the-new-master-password").unwrap();
 
@@ -160,6 +161,7 @@ fn every_encrypted_field_survives_master_password_change() {
         vault.get_files_recent_folders().unwrap().as_deref(),
         Some(r#"["/srv/logs","/home/me"]"#)
     );
+    assert_eq!(vault.get_storage_usage().unwrap().as_deref(), Some(r#"[{"bucket":"photos"}]"#));
 }
 
 /// A cloud transport's grant is sealed (never in clear in the settings

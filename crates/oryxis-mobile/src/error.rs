@@ -1,3 +1,4 @@
+use oryxis_s3::S3Error;
 use oryxis_ssh::SshError;
 use oryxis_vault::VaultError;
 
@@ -48,6 +49,16 @@ impl From<VaultError> for MobileError {
             VaultError::WrongKeyPassphrase => Self::WrongKeyPassphrase,
             VaultError::NotFound(what) => Self::NotFound(what),
             other => Self::Vault(other.to_string()),
+        }
+    }
+}
+
+impl From<S3Error> for MobileError {
+    fn from(e: S3Error) -> Self {
+        match e {
+            S3Error::Exists(key) => Self::FileExists(key.trim_end_matches('/').rsplit('/').next().unwrap_or_default().into()),
+            S3Error::Invalid(text) | S3Error::File(text) => Self::Invalid(text),
+            other => Self::Connection(other.to_string()),
         }
     }
 }

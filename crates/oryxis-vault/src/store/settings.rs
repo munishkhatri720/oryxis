@@ -153,6 +153,22 @@ impl VaultStore {
         }
     }
 
+    /// Keep what the buckets of the object storage accounts last came to
+    /// (the app's JSON). Sealed like the folder history above, and for the
+    /// same reason: it names buckets and folders.
+    pub fn set_storage_usage(&self, json: &str) -> Result<(), VaultError> {
+        let encrypted = self.encrypt_field(json)?;
+        self.set_setting("storage_usage", &BASE64.encode(&encrypted))
+    }
+
+    /// What [`Self::set_storage_usage`] kept. A row that does not open is
+    /// taken for none: measured again, it is replaced.
+    pub fn get_storage_usage(&self) -> Result<Option<String>, VaultError> {
+        let kept = self.get_setting("storage_usage")?;
+        let sealed = kept.and_then(|encoded| BASE64.decode(encoded.as_bytes()).ok());
+        Ok(sealed.and_then(|bytes| self.decrypt_field(&bytes).ok()))
+    }
+
     /// Store the SFTP-sync group passphrase encrypted in the settings
     /// table (base64-encoded). Same field-encryption path as the AI API
     /// key, so it rides key rotation via `convert_settings_b64`. An empty

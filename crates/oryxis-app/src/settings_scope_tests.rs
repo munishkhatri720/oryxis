@@ -51,7 +51,7 @@ const VAULT_KEYS: &[&str] = &[
     "sidebar_default_tab", "sidebar_tab_sides", "smart_contrast", "smart_tabs",
     "smart_tabs_long_seconds", "snippet_tag_filter", "snippets_sort", "ssh_connection_reuse",
     "ssh_session_timeout", "status_bar_align_left", "status_show_connection", "status_show_cwd",
-    "status_show_dimensions", "status_show_latency", "status_show_version",
+    "status_show_dimensions", "status_show_latency", "status_show_version", "storage_usage",
     "sync_cloud_folder", "sync_cloud_folder_place", "sync_setup_done", "sync_setup_migrated", "sync_device_identity", "sync_dropbox_account", "sync_enabled", "sync_folder_path", "sync_gdrive_account",
     "sync_git_remote", "sync_github_account", "sync_github_repo", "sync_onedrive_account",
     "sync_hosted_migrated", "sync_key_private_migrated", "sync_mode", "sync_passwords",

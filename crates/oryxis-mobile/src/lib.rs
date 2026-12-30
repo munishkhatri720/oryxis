@@ -26,6 +26,7 @@ mod session;
 mod shell;
 mod sign_in;
 mod ssh_config;
+mod storage;
 mod sync;
 mod terminal;
 mod vault;
@@ -54,6 +55,12 @@ pub use service::{backup_services, redirect_address, BackupService};
 pub use session::{CommandResult, SessionListener, TerminalSession};
 pub use sign_in::BrowserSignIn;
 pub use ssh_config::ConfigHost;
+pub use storage::{
+    safe_file_name, storage_provider, BucketAccess, BucketFacts, BucketUsage, BucketVersioning, FolderUsage,
+    LifecycleRule, ObjectDetails, ObjectLabel, ObjectPlace, ObjectStorage, StorageAccount, StorageBucket, StorageDraft,
+    StorageListing, StorageObject, StorageProgress, StorageProvider, StorageUpload, StoragePreset, Told,
+    UnfinishedUploads,
+};
 pub use sync::{is_pairing_link, PairingOffer, Peer, SyncListener, SyncSettings, SyncStatus};
 pub use terminal::{
     CombiningMark, KeyModifiers, ScreenCursor, ScreenCursorShape, ScreenFrame, TerminalKey,

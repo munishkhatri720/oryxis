@@ -23,6 +23,7 @@ bindgen = ["uniffi/cli"]
 oryxis-core = { workspace = true }
 oryxis-vault = { workspace = true }
 oryxis-ssh = { workspace = true }
+oryxis-s3 = { path = "../oryxis-s3" }
 oryxis-sync = { workspace = true }
 oryxis-oauth = { workspace = true }
 oryxis-mosh = { workspace = true }
